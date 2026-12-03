@@ -15,9 +15,11 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
+    from . import categorize
     from . import core
     from . import parse as pb_parse
 except ImportError:
+    import categorize
     import core
     import parse as pb_parse
 
@@ -28,6 +30,7 @@ TRANSLATE_BATCH_SIZE = 20
 # 区分 optional lazy 输入“未接线”（_MISSING）与“已接线但尚未求值”（None）
 _MISSING = object()
 _WEIGHT_FORBIDDEN_RE = re.compile(r"[():]+")
+_FIRST_WORD_RE = re.compile(r"[A-Za-z0-9]+")
 
 
 def _is_interrupt_exception(exc: BaseException) -> bool:
@@ -122,6 +125,23 @@ def _collect_en_blocks(text: Any) -> List[str]:
     unique_ens: List[str] = []
     seen = set()
     for blk in blocks:
+        en = str(blk.get("en") or "").strip()
+        if not en or pb_parse.has_chinese(en) or en in seen:
+            continue
+        seen.add(en)
+        unique_ens.append(en)
+    return unique_ens
+
+
+def _collect_tag_blocks(text: Any) -> List[str]:
+    """解析提示词文本，仅收集 kind=='tag' 且不含中文的块原始 en（去重保序）。"""
+    draft = "" if text is None else str(text)
+    blocks = pb_parse.parse(draft)
+    unique_ens: List[str] = []
+    seen = set()
+    for blk in blocks:
+        if blk.get("kind") != "tag":
+            continue
         en = str(blk.get("en") or "").strip()
         if not en or pb_parse.has_chinese(en) or en in seen:
             continue
@@ -306,15 +326,20 @@ class PromptBlocksAnnotate:
         clip: Any = _MISSING,
         tag_dict: Optional[core.TagDict] = None,
         cache: Optional[core.TranslationCache] = None,
+        cat_table: Optional[categorize.CategoryTable] = None,
     ) -> List[str]:
-        """存在词库/缓存未命中的英文块、且 clip 已接线未求值时请求 clip。"""
+        """存在词库/缓存未命中的英文块或未分类标签、且 clip 已接线未求值时请求 clip。"""
         if clip is not None:
             return []
         try:
             td = tag_dict if tag_dict is not None else core.get_default_dict()
             tc = cache if cache is not None else core.get_default_cache()
+            tb = cat_table if cat_table is not None else categorize.get_default_table()
             for en in _collect_en_blocks(text):
                 if not core.lookup_one_en(en, tag_dict=td, cache=tc):
+                    return ["clip"]
+            for en in _collect_tag_blocks(text):
+                if not core.lookup_cat_one(en, table=tb, cache=tc):
                     return ["clip"]
             return []
         except Exception as exc:
@@ -330,9 +355,12 @@ class PromptBlocksAnnotate:
         clip: Any = _MISSING,
         tag_dict: Optional[core.TagDict] = None,
         cache: Optional[core.TranslationCache] = None,
+        cat_table: Optional[categorize.CategoryTable] = None,
     ) -> Dict[str, Any]:
         annot_map: Dict[str, str] = {}
+        cat_map: Dict[str, str] = {}
         unsupported_clip = False
+        tc = None
         try:
             td = tag_dict if tag_dict is not None else core.get_default_dict()
             tc = cache if cache is not None else core.get_default_cache()
@@ -361,7 +389,42 @@ class PromptBlocksAnnotate:
                 raise
             logger.warning("PromptBlocksAnnotate failed: %s", exc)
 
-        ui: Dict[str, Any] = {"annot": [json.dumps(annot_map, ensure_ascii=False)]}
+        # 标签积木分类（独立异常保护，不影响翻译结果和 conditioning 输出）
+        try:
+            tb = cat_table if cat_table is not None else categorize.get_default_table()
+            if tc is None:
+                tc = cache if cache is not None else core.get_default_cache()
+            tag_ens = _collect_tag_blocks(text)
+            cat_missing: List[str] = []
+            for en in tag_ens:
+                hit = core.lookup_cat_one(en, table=tb, cache=tc)
+                if hit:
+                    cat_map[en] = hit
+                else:
+                    cat_missing.append(en)
+
+            # 翻译时已发现编码器不能生成文字，就不再让它分类
+            if cat_missing and clip is not None and clip is not _MISSING and not unsupported_clip:
+                cat_res, cat_unsupported = _classify_batch(clip, cat_missing)
+                if cat_unsupported:
+                    unsupported_clip = True
+                if cat_res:
+                    cat_map.update(cat_res)
+                    try:
+                        tc.update("cat", cat_res)
+                    except Exception as exc:
+                        if _is_interrupt_exception(exc):
+                            raise
+                        logger.warning("PromptBlocksAnnotate cat cache save failed: %s", exc)
+        except Exception as exc:
+            if _is_interrupt_exception(exc):
+                raise
+            logger.warning("PromptBlocksAnnotate classify failed: %s", exc)
+
+        ui: Dict[str, Any] = {
+            "annot": [json.dumps(annot_map, ensure_ascii=False)],
+            "cats": [json.dumps(cat_map, ensure_ascii=False)],
+        }
         if unsupported_clip:
             ui["pb_error"] = ["unsupported_clip"]
         return {
@@ -467,6 +530,39 @@ def _translate_batch_with_retry(
             missing_items.append(item)
 
     return translated, missing_items, False
+
+
+def _classify_batch(
+    clip: Any,
+    items: Sequence[str],
+) -> Tuple[Dict[str, str], bool]:
+    """批量调用 clip 为标签分类（不做逐条重试）。中断异常原样抛出；编码器不支持时立刻停止。"""
+    classified: Dict[str, str] = {}
+    for start in range(0, len(items), TRANSLATE_BATCH_SIZE):
+        chunk = list(items[start : start + TRANSLATE_BATCH_SIZE])
+        sys_p, user_p = core.build_classify_prompt(chunk)
+        max_len = max(64, min(4096, len(chunk) * 8 + 32))
+        try:
+            raw = _generate_with_clip(clip, sys_p, user_p, max_len)
+            parsed, _ = core.parse_numbered_response(raw, len(chunk))
+        except (AttributeError, NotImplementedError) as exc:
+            logger.warning("PromptBlocksAnnotate classify unsupported clip: %s", exc)
+            return classified, True
+        except Exception as exc:
+            if _is_interrupt_exception(exc):
+                raise
+            logger.warning("PromptBlocksAnnotate classify batch failed: %s", exc)
+            continue
+
+        for idx, val in parsed.items():
+            m = _FIRST_WORD_RE.search(val)
+            if not m:
+                continue
+            word = m.group(0).lower()
+            if word in categorize.CATEGORIES:
+                classified[chunk[idx - 1]] = word
+
+    return classified, False
 
 
 class PromptBlocksTranslate:
@@ -614,7 +710,8 @@ def register_routes() -> bool:
             if not isinstance(texts, list):
                 texts = []
             translations = core.lookup(texts)
-            return web.json_response({"translations": translations})
+            categories = core.lookup_cat(texts)
+            return web.json_response({"translations": translations, "categories": categories})
 
         @routes.post("/prompt_blocks/lookup_zh")
         async def _pb_lookup_zh(request: Any) -> Any:
@@ -640,6 +737,24 @@ def register_routes() -> bool:
                 return web.json_response({"ok": False, "en": "", "zh": ""}, status=400)
             resolved = core.rename_en(en, zh if isinstance(zh, str) else "")
             return web.json_response({"ok": True, "en": en.strip(), "zh": resolved})
+
+        @routes.post("/prompt_blocks/set_cat")
+        async def _pb_set_cat(request: Any) -> Any:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            en = body.get("en", "") if isinstance(body, dict) else ""
+            cat = body.get("cat", "") if isinstance(body, dict) else ""
+            if not isinstance(en, str) or not en.strip():
+                return web.json_response({"ok": False, "en": "", "cat": ""}, status=400)
+            if not isinstance(cat, str):
+                return web.json_response({"ok": False, "en": en.strip(), "cat": ""}, status=400)
+            cat_clean = cat.strip()
+            if cat_clean and cat_clean not in categorize.CATEGORIES:
+                return web.json_response({"ok": False, "en": en.strip(), "cat": ""}, status=400)
+            resolved = core.set_cat(en, cat_clean)
+            return web.json_response({"ok": True, "en": en.strip(), "cat": resolved})
 
         @routes.get("/prompt_blocks/search")
         async def _pb_search(request: Any) -> Any:

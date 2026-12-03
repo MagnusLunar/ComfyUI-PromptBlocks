@@ -15,6 +15,7 @@ if str(PKG_DIR) not in sys.path:
     sys.path.insert(0, str(PKG_DIR))
 
 import core
+import categorize
 import nodes
 import parse as pb_parse
 
@@ -336,6 +337,12 @@ class TestNodesOffline(unittest.TestCase):
         self.tsv.write_text("1girl\t1个女孩\nlong hair\t长发\n", encoding="utf-8")
         self.td = core.TagDict(self.tsv)
         self.cache = core.TranslationCache(Path(self.tmp.name) / "user_cache.json")
+        self.cat_tsv = Path(self.tmp.name) / "categories.tsv"
+        self.cat_tsv.write_text(
+            "1girl\tperson\nlong hair\tperson\nvolumetric mist\tscene\n",
+            encoding="utf-8",
+        )
+        self.cat_table = categorize.CategoryTable(self.cat_tsv)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -513,25 +520,32 @@ class TestNodesOffline(unittest.TestCase):
 
         # 1. 全命中（词库）-> check_lazy 返回 []
         self.assertEqual(
-            ann.check_lazy_status(cond, "1girl, long hair", clip=None, tag_dict=self.td, cache=self.cache),
+            ann.check_lazy_status(
+                cond,
+                "1girl, long hair",
+                clip=None,
+                tag_dict=self.td,
+                cache=self.cache,
+                cat_table=self.cat_table,
+            ),
             [],
         )
 
         # 2. 有缺项：没接 clip 返回 [] 不报错；接了 clip(None) 返回 ["clip"]
         prompt = "1girl, volumetric mist, She holds a (red umbrella:1.2) in the quiet rain."
         self.assertEqual(
-            ann.check_lazy_status(cond, prompt, tag_dict=self.td, cache=self.cache),
+            ann.check_lazy_status(cond, prompt, tag_dict=self.td, cache=self.cache, cat_table=self.cat_table),
             [],
         )
         self.assertEqual(
-            ann.check_lazy_status(cond, prompt, clip=None, tag_dict=self.td, cache=self.cache),
+            ann.check_lazy_status(cond, prompt, clip=None, tag_dict=self.td, cache=self.cache, cat_table=self.cat_table),
             ["clip"],
         )
 
         # 3. 优先级 names > 词库 > en2zh 缓存，句子用原 en（含句中权重括号）
         core.rename_en("1girl", "我的少女", self.td, self.cache)
         fake_clip = FakeClip(["1. 体积雾\n2. 她在细雨中撑着红伞。"])
-        out = ann.annotate(cond, prompt, clip=fake_clip, tag_dict=self.td, cache=self.cache)
+        out = ann.annotate(cond, prompt, clip=fake_clip, tag_dict=self.td, cache=self.cache, cat_table=self.cat_table)
 
         # conditioning 必须是同一对象
         self.assertIs(out["result"][0], cond)
@@ -545,13 +559,20 @@ class TestNodesOffline(unittest.TestCase):
 
         # 写缓存后再次检查全命中 -> check_lazy 返回 []
         self.assertEqual(
-            ann.check_lazy_status(cond, prompt, clip=None, tag_dict=self.td, cache=self.cache),
+            ann.check_lazy_status(cond, prompt, clip=None, tag_dict=self.td, cache=self.cache, cat_table=self.cat_table),
             [],
         )
 
         # 4. 翻译抛普通异常仍返回原 conditioning，不中断出图
         bad_clip = FakeClip([], error=RuntimeError("network or model err"))
-        out_err = ann.annotate(cond, "1girl, brand new phrase", clip=bad_clip, tag_dict=self.td, cache=self.cache)
+        out_err = ann.annotate(
+            cond,
+            "1girl, brand new phrase",
+            clip=bad_clip,
+            tag_dict=self.td,
+            cache=self.cache,
+            cat_table=self.cat_table,
+        )
         self.assertIs(out_err["result"][0], cond)
         err_map = json.loads(out_err["ui"]["annot"][0])
         self.assertEqual(err_map["1girl"], "我的少女")
@@ -708,6 +729,162 @@ class CacheLocationMigrationTest(unittest.TestCase):
                 cache_fallback = core.TranslationCache()
                 self.assertEqual(cache_fallback.path, legacy_file)
                 self.assertEqual(cache_fallback.get("en2zh", "old_tag"), "旧词")
+
+
+class TestCategoryBackend(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.tsv = self.root / "tags.tsv"
+        self.tsv.write_text("1girl\t1个女孩\nwooden sword\t木剑\n", encoding="utf-8")
+        self.td = core.TagDict(self.tsv)
+        self.cache_path = self.root / "user_cache.json"
+        self.cache = core.TranslationCache(self.cache_path)
+        self.cat_tsv = self.root / "categories.tsv"
+        self.cat_tsv.write_text("1girl\tperson\nred dress\toutfit\n", encoding="utf-8")
+        self.table = categorize.CategoryTable(self.cat_tsv)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cache_cat_buckets_validation_and_legacy_load(self):
+        # 旧缓存文件没有 cat / cat_user 桶时也能正常加载
+        self.cache_path.write_text(
+            json.dumps({"v": 1, "en2zh": {"1girl": "1个女孩"}, "zh2en": {}, "names": {}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        c_legacy = core.TranslationCache(self.cache_path)
+        self.assertEqual(c_legacy.get("en2zh", "1girl"), "1个女孩")
+        self.assertIsNone(c_legacy.get("cat", "1girl"))
+        self.assertIsNone(c_legacy.get("cat_user", "1girl"))
+
+        # 写入合法与非法分类：非法值不写入，合法值按 normalize_key 归一化存储
+        changed = c_legacy.update(
+            "cat",
+            {
+                "(Red_Dress:1.2)": "outfit",
+                "bad_tag": "not_a_category",
+                "empty_val": "",
+            },
+        )
+        self.assertEqual(changed, 1)
+        self.assertEqual(c_legacy.get("cat", "red dress"), "outfit")
+        self.assertIsNone(c_legacy.get("cat", "bad_tag"))
+
+        # 磁盘上若混入非法值，重新加载时应丢弃
+        raw_obj = json.loads(self.cache_path.read_text(encoding="utf-8"))
+        raw_obj["cat"]["corrupt"] = "invalid_cat"
+        raw_obj["cat_user"]["corrupt_u"] = "invalid_cat"
+        raw_obj["cat_user"]["custom_tag"] = "prop"
+        self.cache_path.write_text(json.dumps(raw_obj, ensure_ascii=False), encoding="utf-8")
+
+        c_reload = core.TranslationCache(self.cache_path)
+        self.assertIsNone(c_reload.get("cat", "corrupt"))
+        self.assertIsNone(c_reload.get("cat_user", "corrupt_u"))
+        self.assertEqual(c_reload.get("cat_user", "custom_tag"), "prop")
+
+        # set_cat_user 设置与清空
+        self.assertFalse(c_reload.set_cat_user("x", "invalid"))
+        self.assertTrue(c_reload.set_cat_user("wooden_sword", "prop"))
+        self.assertEqual(c_reload.get("cat_user", "wooden sword"), "prop")
+        self.assertTrue(c_reload.set_cat_user("wooden sword", ""))
+        self.assertIsNone(c_reload.get("cat_user", "wooden_sword"))
+
+    def test_lookup_cat_priority_order(self):
+        from unittest import mock
+
+        # 5 级都有命中时验证：cat_user > is_r18 > table > cat 缓存 > rule_category > None
+        tag = "test_tag"
+        self.cat_tsv.write_text("test tag\toutfit\n", encoding="utf-8")
+        table = categorize.CategoryTable(self.cat_tsv)
+        self.cache.update("cat", {tag: "prop"})
+
+        with mock.patch.object(categorize, "is_r18", return_value=True), mock.patch.object(
+            categorize, "rule_category", return_value="scene"
+        ):
+            # cat_user 最高优先
+            self.assertEqual(core.set_cat(tag, "style", table=table, cache=self.cache), "style")
+            self.assertEqual(core.lookup_cat_one(tag, table=table, cache=self.cache), "style")
+
+            # 清空 cat_user -> 落到 is_r18 ("r18")
+            self.assertEqual(core.set_cat(tag, "", table=table, cache=self.cache), "r18")
+
+        with mock.patch.object(categorize, "is_r18", return_value=False), mock.patch.object(
+            categorize, "rule_category", return_value="scene"
+        ):
+            # is_r18 False -> 落到 table ("outfit")
+            self.assertEqual(core.lookup_cat_one(tag, table=table, cache=self.cache), "outfit")
+
+            # 表里没有 -> 落到 cat 缓存（先验证规则兜底，再写入 cat 缓存验证 cat > rule_category）
+            self.assertEqual(core.lookup_cat_one("cache_only_tag", table=table, cache=self.cache), "scene")
+            self.cache.update("cat", {"cache_only_tag": "camera"})
+            self.assertEqual(core.lookup_cat_one("cache_only_tag", table=table, cache=self.cache), "camera")
+
+            # 表和缓存都没有 -> 落到 rule_category ("scene")
+            self.assertEqual(core.lookup_cat_one("rule_only_tag", table=table, cache=self.cache), "scene")
+
+        # 都没命中 -> None，且 lookup_cat 批量不放入未命中项
+        self.assertIsNone(core.lookup_cat_one("unknown_tag", table=table, cache=self.cache))
+        batch = core.lookup_cat(["test_tag", "unknown_tag"], table=table, cache=self.cache)
+        self.assertEqual(batch, {"test_tag": "outfit"})
+
+    def test_annotate_classify_tags_only_and_ignore_invalid(self):
+        # 只测模型补分类的流程：关掉真实的关键词规则和 R18 判定（否则 wooden sword 会被规则直接分成 prop）
+        from unittest import mock
+        p1 = mock.patch.object(core.categorize, "rule_category", return_value=None)
+        p2 = mock.patch.object(core.categorize, "is_r18", return_value=False)
+        p1.start()
+        p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
+        ann = nodes.PromptBlocksAnnotate()
+        cond = [["tensor_stub"]]
+        prompt = "1girl, wooden sword, bad_tag, She walks in the rain."
+
+        # 1girl 词库和分类表都命中；wooden sword 词库命中但分类未命中 -> check_lazy_status 返回 ["clip"]
+        self.assertEqual(
+            ann.check_lazy_status(
+                cond,
+                "1girl, wooden sword",
+                clip=None,
+                tag_dict=self.td,
+                cache=self.cache,
+                cat_table=self.table,
+            ),
+            ["clip"],
+        )
+
+        # 第一次调用模型做 en2zh（bad_tag 和句子），第二次做分类（wooden sword 和 bad_tag；句子不送去分类）
+        fake_clip = FakeClip(
+            [
+                "1. 坏标签\n2. 她在雨中行走。",
+                "1. prop\n2. not_a_valid_category",
+            ]
+        )
+        out = ann.annotate(
+            cond,
+            prompt,
+            clip=fake_clip,
+            tag_dict=self.td,
+            cache=self.cache,
+            cat_table=self.table,
+        )
+        self.assertIs(out["result"][0], cond)
+        self.assertEqual(len(fake_clip.calls), 2)
+        classify_prompt = fake_clip.calls[1]["text"]
+        self.assertIn("wooden sword", classify_prompt)
+        self.assertIn("bad_tag", classify_prompt)
+        self.assertNotIn("She walks in the rain.", classify_prompt)
+
+        cats_map = json.loads(out["ui"]["cats"][0])
+        self.assertEqual(cats_map["1girl"], "person")
+        self.assertEqual(cats_map["wooden sword"], "prop")
+        self.assertNotIn("bad_tag", cats_map)
+        self.assertNotIn("She walks in the rain.", cats_map)
+
+        # 合法分类已写入 cat 缓存，不合法的未写入
+        self.assertEqual(self.cache.get("cat", "wooden sword"), "prop")
+        self.assertIsNone(self.cache.get("cat", "bad_tag"))
 
 
 if __name__ == "__main__":

@@ -44,22 +44,37 @@ function ensureAnnotateListener() {
         }
       }
     }
-    if (!Array.isArray(out.annot) || out.annot.length === 0) return;
     let annotMap = null;
-    const raw = out.annot[0];
-    if (typeof raw === "string") {
-      try {
-        annotMap = JSON.parse(raw);
-      } catch {
-        annotMap = null;
+    if (Array.isArray(out.annot) && out.annot.length > 0) {
+      const raw = out.annot[0];
+      if (typeof raw === "string") {
+        try {
+          annotMap = JSON.parse(raw);
+        } catch {
+          annotMap = null;
+        }
+      } else if (raw && typeof raw === "object") {
+        annotMap = raw;
       }
-    } else if (raw && typeof raw === "object") {
-      annotMap = raw;
     }
-    if (!annotMap || typeof annotMap !== "object") return;
+    let catsMap = null;
+    if (Array.isArray(out.cats) && out.cats.length > 0) {
+      const rawCats = out.cats[0];
+      if (typeof rawCats === "string") {
+        try {
+          catsMap = JSON.parse(rawCats);
+        } catch {
+          catsMap = null;
+        }
+      } else if (rawCats && typeof rawCats === "object") {
+        catsMap = rawCats;
+      }
+    }
+    if ((!annotMap || typeof annotMap !== "object") && (!catsMap || typeof catsMap !== "object")) return;
     for (const ed of activeEditors) {
       try {
-        ed.applyAnnotations?.(annotMap);
+        if (annotMap && typeof annotMap === "object") ed.applyAnnotations?.(annotMap);
+        if (catsMap && typeof catsMap === "object") ed.applyCategories?.(catsMap);
       } catch {
         // ignore single editor failure
       }
@@ -331,6 +346,20 @@ async function fetchRename(en, zh) {
     return await resp.json();
   } catch {
     return { ok: false, en, zh: "" };
+  }
+}
+
+async function fetchSetCat(en, cat) {
+  try {
+    const resp = await api.fetchApi("/prompt_blocks/set_cat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ en, cat }),
+    });
+    if (!resp.ok) return { ok: false, en, cat: "" };
+    return await resp.json();
+  } catch {
+    return { ok: false, en, cat: "" };
   }
 }
 
@@ -619,6 +648,7 @@ app.registerExtension({
         lookup: fetchLookup,
         lookupZh: fetchLookupZh,
         rename: fetchRename,
+        setCat: fetchSetCat,
         search: fetchSearch,
         hasAnnotateNode: () => hasConnectedAnnotateNode(node),
         translate: async (items, direction, opts = {}) => {

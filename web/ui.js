@@ -7,6 +7,8 @@
 import {
   analyzeCleanup,
   canWeight,
+  CATEGORIES,
+  CATEGORY_KEY_SET,
   countWords,
   detectWarnings,
   duplicates,
@@ -14,6 +16,7 @@ import {
   hasChinese,
   nextBlockId,
   normalize,
+  normalizeCatKey,
   normalizeEn,
   parse,
   parseWeightedSpans,
@@ -394,16 +397,23 @@ function injectStyles() {
 }
 .pb-tag-item.pb-weighted .pb-tag-pill {
   border-color: rgba(245, 158, 11, 0.65);
-  background: #2b261c;
 }
 .pb-tag-item.pb-weighted-neg .pb-tag-pill {
   border-color: rgba(96, 165, 250, 0.65);
-  background: #1c2432;
+}
+${CATEGORIES.map((c) => `.pb-cat-${c.key} { --pb-cat: ${c.color}; }`).join("\n")}
+.pb-tag-item[class*="pb-cat-"] .pb-tag-pill {
+  background: color-mix(in srgb, var(--pb-cat) 16%, var(--pb-card));
+  box-shadow: inset 3px 0 0 var(--pb-cat);
+}
+.pb-tag-item[class*="pb-cat-"] .pb-tag-pill:hover {
+  background: color-mix(in srgb, var(--pb-cat) 24%, var(--pb-card));
 }
 .pb-tag-item.pb-off .pb-tag-pill {
   opacity: 0.45;
   text-decoration: line-through;
   background: #1a1b20;
+  box-shadow: none;
 }
 .pb-tag-item.pb-off .pb-tag-zh {
   opacity: 0.4;
@@ -497,6 +507,7 @@ function injectStyles() {
   background: var(--pb-card);
   border: 1px solid var(--pb-border);
   border-radius: 5px;
+  box-shadow: inset 3px 0 0 #d4d4d8;
   transition: opacity 0.12s;
 }
 .pb-sent-item:hover {
@@ -505,15 +516,14 @@ function injectStyles() {
 }
 .pb-sent-item.pb-weighted {
   border-color: rgba(245, 158, 11, 0.65);
-  background: #2b261c;
 }
 .pb-sent-item.pb-weighted-neg {
   border-color: rgba(96, 165, 250, 0.65);
-  background: #1c2432;
 }
 .pb-sent-item.pb-off {
   opacity: 0.45;
   background: #1a1b20;
+  box-shadow: none;
 }
 .pb-sent-item.pb-off .pb-sent-en,
 .pb-sent-item.pb-off .pb-sent-zh {
@@ -736,6 +746,80 @@ function injectStyles() {
   font-size: 10.5px;
   color: #7c8396;
 }
+.pb-rename-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+}
+.pb-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--pb-border);
+  background: var(--pb-surface);
+  color: var(--pb-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.pb-cat-btn:hover {
+  border-color: #6b7280;
+  background: var(--pb-card-hover);
+}
+.pb-cat-btn.pb-active {
+  border-color: var(--pb-accent);
+  background: rgba(96, 165, 250, 0.18);
+  font-weight: 600;
+}
+.pb-cat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.pb-legend-bar {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--pb-border);
+  background: var(--pb-surface);
+  flex-shrink: 0;
+}
+.pb-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--pb-muted);
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.pb-legend-item:hover {
+  color: var(--pb-text);
+  background: rgba(255, 255, 255, 0.08);
+}
+.pb-legend-item.pb-active {
+  color: var(--pb-text);
+  border-color: var(--pb-accent);
+  background: rgba(96, 165, 250, 0.18);
+}
+.pb-focus-cat .pb-tag-item,
+.pb-focus-cat .pb-sent-item {
+  opacity: 0.3;
+  transition: opacity 0.12s;
+}
+${CATEGORIES.map((c) => `.pb-focus-cat[data-focus="${c.key}"] .pb-tag-item.pb-cat-${c.key} { opacity: 1; }`).join("\n")}
+.pb-focus-cat[data-focus="sentence"] .pb-sent-item {
+  opacity: 1;
+}
 `;
   document.head.appendChild(style);
 }
@@ -803,10 +887,81 @@ export function createEditor(root, opts = {}) {
   const onChangeCb = typeof opts.onChange === "function" ? opts.onChange : () => {};
   const translateFn = typeof opts.translate === "function" ? opts.translate : null;
   const searchFn = typeof opts.search === "function" ? opts.search : null;
-  const lookupFn = typeof opts.lookup === "function" ? opts.lookup : null;
+  const rawLookupFn = typeof opts.lookup === "function" ? opts.lookup : null;
   const lookupZhFn = typeof opts.lookupZh === "function" ? opts.lookupZh : null;
   const renameFn = typeof opts.rename === "function" ? opts.rename : null;
+  const setCatFn = typeof opts.setCat === "function" ? opts.setCat : null;
   const hasAnnotateNodeFn = typeof opts.hasAnnotateNode === "function" ? opts.hasAnnotateNode : null;
+
+  // 分类表（仅放内存，不写进 state）
+  const catMap = new Map();
+  const pendingCatKeys = new Set();
+  let focusCat = "";
+  let catRenderRaf = null;
+
+  function mergeCategories(map) {
+    if (!map || typeof map !== "object") return 0;
+    let updated = 0;
+    for (const [rawKey, rawCat] of Object.entries(map)) {
+      const nk = normalizeCatKey(rawKey);
+      if (!nk) continue;
+      if (typeof rawCat === "string" && CATEGORY_KEY_SET.has(rawCat)) {
+        if (catMap.get(nk) !== rawCat) {
+          catMap.set(nk, rawCat);
+          updated++;
+        }
+      }
+    }
+    return updated;
+  }
+
+  function scheduleCatRender() {
+    if (destroyed || catRenderRaf !== null) return;
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+    catRenderRaf = raf(() => {
+      catRenderRaf = null;
+      if (!destroyed) renderBlocks();
+    });
+  }
+
+  const lookupFn = rawLookupFn
+    ? async (texts) => {
+        const res = await rawLookupFn(texts);
+        if (!destroyed && res && res.categories && typeof res.categories === "object") {
+          if (mergeCategories(res.categories) > 0) {
+            scheduleCatRender();
+          }
+        }
+        return res;
+      }
+    : null;
+
+  function getBlockCat(block) {
+    if (!block || block.kind === "sentence") return "";
+    const nk = normalizeCatKey(block.en);
+    return nk ? catMap.get(nk) || "" : "";
+  }
+
+  function lookupMissingCategories(blocks) {
+    if (!lookupFn || !blocks || blocks.length === 0) return;
+    const texts = [];
+    const seen = new Set();
+    for (const b of blocks) {
+      if (!b || b.kind === "sentence" || hasChinese(b.en)) continue;
+      const t = String(b.en || "").trim();
+      const nk = normalizeCatKey(t);
+      if (!t || !nk || catMap.has(nk) || pendingCatKeys.has(nk) || seen.has(nk)) continue;
+      seen.add(nk);
+      pendingCatKeys.add(nk);
+      texts.push(t);
+    }
+    if (texts.length === 0) return;
+    lookupFn(texts)
+      .catch(() => {})
+      .finally(() => {
+        for (const nk of seen) pendingCatKeys.delete(nk);
+      });
+  }
 
   // 核心状态
   let state = {
@@ -967,6 +1122,11 @@ export function createEditor(root, opts = {}) {
   toolbar.appendChild(cleanupBar);
   wrap.appendChild(toolbar);
 
+  // 3.5 分类图例条（工具条下方，无任何分类时隐藏）
+  const legendBar = document.createElement("div");
+  legendBar.className = "pb-legend-bar";
+  wrap.appendChild(legendBar);
+
   // 4. 内容滚动区
   const body = document.createElement("div");
   body.className = "pb-body";
@@ -1040,11 +1200,38 @@ export function createEditor(root, opts = {}) {
   renameInput.type = "text";
   renameInput.className = "pb-rename-input";
   renameInput.placeholder = "输入中文译名，留空恢复自动译名";
+  const renameCatRow = document.createElement("div");
+  renameCatRow.className = "pb-rename-cats";
+  const renameCatBtns = new Map();
+  for (const cat of CATEGORIES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pb-cat-btn";
+    btn.dataset.cat = cat.key;
+    btn.title = `设为“${cat.zh}”`;
+    const dot = document.createElement("span");
+    dot.className = "pb-cat-dot";
+    dot.style.background = cat.color;
+    const lbl = document.createElement("span");
+    lbl.textContent = cat.zh;
+    btn.appendChild(dot);
+    btn.appendChild(lbl);
+    renameCatRow.appendChild(btn);
+    renameCatBtns.set(cat.key, btn);
+  }
+  const renameCatResetBtn = document.createElement("button");
+  renameCatResetBtn.type = "button";
+  renameCatResetBtn.className = "pb-cat-btn pb-cat-btn-reset";
+  renameCatResetBtn.dataset.cat = "";
+  renameCatResetBtn.textContent = "恢复自动";
+  renameCatRow.appendChild(renameCatResetBtn);
+
   const renameHint = document.createElement("div");
   renameHint.className = "pb-rename-hint";
   renameHint.textContent = "回车保存 · Esc 取消 · 留空恢复自动译名";
   renamePop.appendChild(renameTitle);
   renamePop.appendChild(renameInput);
+  renamePop.appendChild(renameCatRow);
   renamePop.appendChild(renameHint);
   wrap.appendChild(renamePop);
 
@@ -1321,6 +1508,7 @@ export function createEditor(root, opts = {}) {
     blk.zh = origZh;
     blk.translating = false;
     blk.untranslated = false;
+    if (blk.kind !== "sentence") lookupMissingCategories([blk]);
     return true;
   }
 
@@ -1514,6 +1702,8 @@ export function createEditor(root, opts = {}) {
         item.className = "pb-tag-item";
         item.dataset.id = block.id;
         item.dataset.kind = "tag";
+        const catKey = getBlockCat(block);
+        if (catKey) item.classList.add(`pb-cat-${catKey}`);
         if (block.w > 1) item.classList.add("pb-weighted");
         else if (block.w < 1) item.classList.add("pb-weighted-neg");
         if (block.off) item.classList.add("pb-off");
@@ -1597,6 +1787,8 @@ export function createEditor(root, opts = {}) {
     } else {
       sentList.appendChild(sentFrag);
     }
+
+    renderLegend();
 
     // 如果处于内联编辑，自动聚焦
     if (editingId) {
@@ -2234,6 +2426,101 @@ export function createEditor(root, opts = {}) {
   document.addEventListener("pointermove", onDocPointerMove);
   document.addEventListener("pointerup", onDocPointerUp);
 
+  function syncFocusUI() {
+    wrap.classList.toggle("pb-focus-cat", Boolean(focusCat));
+    if (focusCat) wrap.dataset.focus = focusCat;
+    else delete wrap.dataset.focus;
+    for (const el of legendBar.querySelectorAll(".pb-legend-item")) {
+      el.classList.toggle("pb-active", el.dataset.cat === focusCat);
+    }
+  }
+
+  function renderLegend() {
+    const counts = new Map();
+    let totalCatTags = 0;
+    let sentCount = 0;
+    for (const b of state.blocks) {
+      if (b.kind === "sentence") {
+        sentCount++;
+      } else {
+        const ck = getBlockCat(b);
+        if (ck) {
+          counts.set(ck, (counts.get(ck) || 0) + 1);
+          totalCatTags++;
+        }
+      }
+    }
+
+    if (totalCatTags === 0) {
+      legendBar.style.display = "none";
+      legendBar.textContent = "";
+      if (focusCat) {
+        focusCat = "";
+        syncFocusUI();
+      }
+      return;
+    }
+
+    if (focusCat) {
+      const alive = focusCat === "sentence" ? sentCount > 0 : (counts.get(focusCat) || 0) > 0;
+      if (!alive) focusCat = "";
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const cat of CATEGORIES) {
+      const n = counts.get(cat.key) || 0;
+      if (n === 0) continue;
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "pb-legend-item";
+      item.dataset.cat = cat.key;
+      item.title = "点一下只看这一组，再点取消；不会改动提示词";
+      const dot = document.createElement("span");
+      dot.className = "pb-cat-dot";
+      dot.style.background = cat.color;
+      const txt = document.createElement("span");
+      txt.textContent = `${cat.zh} ${n}`;
+      item.appendChild(dot);
+      item.appendChild(txt);
+      frag.appendChild(item);
+    }
+    if (sentCount > 0) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "pb-legend-item";
+      item.dataset.cat = "sentence";
+      item.title = "点一下只看这一组，再点取消；不会改动提示词";
+      const dot = document.createElement("span");
+      dot.className = "pb-cat-dot";
+      dot.style.background = "#d4d4d8";
+      const txt = document.createElement("span");
+      txt.textContent = `句子 ${sentCount}`;
+      item.appendChild(dot);
+      item.appendChild(txt);
+      frag.appendChild(item);
+    }
+
+    legendBar.textContent = "";
+    legendBar.appendChild(frag);
+    legendBar.style.display = "flex";
+    syncFocusUI();
+  }
+
+  legendBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".pb-legend-item");
+    if (!btn) return;
+    const key = btn.dataset.cat || "";
+    focusCat = focusCat === key ? "" : key;
+    syncFocusUI();
+  });
+
+  body.addEventListener("click", (e) => {
+    if (!focusCat) return;
+    if (e.target.closest(".pb-tag-item, .pb-sent-item")) return;
+    focusCat = "";
+    syncFocusUI();
+  });
+
   // ---------- 右键改译名（不改 dirty、不进撤销、屏蔽 ComfyUI 画布右键菜单） ----------
   function closeRenamePopover() {
     renameState.visible = false;
@@ -2253,6 +2540,15 @@ export function createEditor(root, opts = {}) {
     renameTitle.textContent = `改译名：${preview}`;
     renameTitle.title = block.en;
     renameInput.value = block.zh || "";
+    const isSent = block.kind === "sentence";
+    renameCatRow.style.display = isSent ? "none" : "flex";
+    if (!isSent) {
+      const curCat = getBlockCat(block);
+      for (const [k, btn] of renameCatBtns) {
+        btn.classList.toggle("pb-active", k === curCat);
+      }
+      renameCatResetBtn.classList.toggle("pb-active", !curCat);
+    }
     renamePop.classList.add("pb-show");
 
     const wrapRect = wrap.getBoundingClientRect();
@@ -2368,6 +2664,44 @@ export function createEditor(root, opts = {}) {
   }
   document.addEventListener("pointerdown", onDocPointerDownRename, true);
 
+  renameCatRow.addEventListener("click", async (e) => {
+    const btn = e.target.closest(".pb-cat-btn");
+    if (!btn || !renameState.visible) return;
+    const en = renameState.en;
+    const key = btn.dataset.cat || "";
+    if (!en) return;
+
+    let finalCat = key;
+    if (setCatFn) {
+      try {
+        const res = await setCatFn(en, key);
+        if (destroyed) return;
+        if (res && typeof res.cat === "string") {
+          finalCat = res.cat.trim();
+        }
+      } catch {
+        if (destroyed) return;
+        setNotice("保存分类失败", "warn", 3000);
+        return;
+      }
+    }
+
+    const nk = normalizeCatKey(en);
+    if (nk) {
+      if (finalCat && CATEGORY_KEY_SET.has(finalCat)) {
+        catMap.set(nk, finalCat);
+      } else {
+        catMap.delete(nk);
+      }
+    }
+    for (const [k, b] of renameCatBtns) {
+      b.classList.toggle("pb-active", k === finalCat);
+    }
+    renameCatResetBtn.classList.toggle("pb-active", !finalCat);
+    renderBlocks();
+    setNotice(finalCat ? "已更新分类" : "已恢复自动分类", "info", 2000);
+  });
+
   // ---------- 最终提示词文本框直接编辑（600ms 防抖重新分块，保留译文与停用） ----------
   outTextarea.addEventListener("input", () => {
     state.dirty = true;
@@ -2442,6 +2776,10 @@ export function createEditor(root, opts = {}) {
     const missingZh = state.blocks.filter((b) => !b.zh && !b.off && !hasChinese(b.en));
     if (missingZh.length > 0) {
       lookupBlocks(missingZh);
+    }
+    const missingCat = state.blocks.filter((b) => b.zh && b.kind !== "sentence" && !hasChinese(b.en));
+    if (missingCat.length > 0) {
+      lookupMissingCategories(missingCat);
     }
 
     if (pendingTranslated !== null) {
@@ -2588,6 +2926,11 @@ export function createEditor(root, opts = {}) {
   btnRedo.addEventListener("click", doRedo);
 
   wrap.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && focusCat && !renameState.visible && !popState.visible && !editingId) {
+      focusCat = "";
+      syncFocusUI();
+      return;
+    }
     // 输入框原生撤销保留给输入框自己
     const tag = e.target && e.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -2802,7 +3145,7 @@ export function createEditor(root, opts = {}) {
     addInput.value = "";
     pushHistory();
     const kind = shouldBeSentence(item.en, item.en) ? "sentence" : "tag";
-    insertBlockByKind({
+    const blk = {
       id: nextBlockId(),
       kind,
       en: item.en,
@@ -2811,8 +3154,10 @@ export function createEditor(root, opts = {}) {
       off: false,
       translating: false,
       untranslated: false,
-    });
+    };
+    insertBlockByKind(blk);
     commitMutation({ markDirty: true });
+    if (kind === "tag") lookupMissingCategories([blk]);
   }
 
   dropdown.addEventListener("mousedown", (e) => {
@@ -3137,6 +3482,18 @@ export function createEditor(root, opts = {}) {
     return updated;
   }
 
+  /**
+   * 应用 PromptBlocksAnnotate / lookup 返回的分类映射（仅放内存，不算修改、不进撤销、不改 dirty）。
+   */
+  function applyCategories(catObj) {
+    if (destroyed || !catObj || typeof catObj !== "object") return 0;
+    const updated = mergeCategories(catObj);
+    if (updated > 0) {
+      renderBlocks();
+    }
+    return updated;
+  }
+
   function applyTranslatedNow(map) {
     if (destroyed || !map || typeof map !== "object") return 0;
     let changed = false;
@@ -3230,6 +3587,7 @@ export function createEditor(root, opts = {}) {
     }
     renderBlocks();
     updateHistoryButtons();
+    lookupMissingCategories(state.blocks);
   }
 
   function getState() {
@@ -3250,6 +3608,11 @@ export function createEditor(root, opts = {}) {
     if (textareaTimer) clearTimeout(textareaTimer);
     if (searchTimer) clearTimeout(searchTimer);
     if (noticeTimer) clearTimeout(noticeTimer);
+    if (catRenderRaf !== null) {
+      const caf = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : clearTimeout;
+      caf(catRenderRaf);
+      catRenderRaf = null;
+    }
     if (clearConfirmTimer) clearTimeout(clearConfirmTimer);
     document.removeEventListener("pointerdown", onDocPointerDownFocus, true);
     document.removeEventListener("mouseup", onDocMouseUp);
@@ -3268,6 +3631,7 @@ export function createEditor(root, opts = {}) {
     loadState,
     setNotice,
     applyAnnotations,
+    applyCategories,
     applyTranslated,
     renderCleanupInfo,
     destroy,

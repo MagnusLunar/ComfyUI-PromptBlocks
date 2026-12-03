@@ -19,6 +19,11 @@ import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+try:
+    from . import categorize
+except ImportError:
+    import categorize
+
 PKG_DIR = Path(__file__).resolve().parent
 DEFAULT_TAGS_PATH = PKG_DIR / "data" / "tags.tsv"
 DEFAULT_CACHE_PATH = PKG_DIR / "user_cache.json"
@@ -199,7 +204,13 @@ class TranslationCache:
         self._lock = threading.RLock()
         self._loaded = False
         self._mtime: Optional[float] = None
-        self._data: Dict[str, Dict[str, str]] = {"en2zh": {}, "zh2en": {}, "names": {}}
+        self._data: Dict[str, Dict[str, str]] = {
+            "en2zh": {},
+            "zh2en": {},
+            "names": {},
+            "cat": {},
+            "cat_user": {},
+        }
 
     @property
     def path(self) -> Path:
@@ -225,6 +236,8 @@ class TranslationCache:
         en2zh: Dict[str, str] = {}
         zh2en: Dict[str, str] = {}
         names: Dict[str, str] = {}
+        cat: Dict[str, str] = {}
+        cat_user: Dict[str, str] = {}
         if disk_mtime is not None:
             try:
                 raw = self.path.read_text(encoding="utf-8")
@@ -248,12 +261,32 @@ class TranslationCache:
                             for k, v in obj["names"].items()
                             if isinstance(k, str) and isinstance(v, str) and v.strip()
                         }
+                    if isinstance(obj.get("cat"), dict):
+                        cat = {
+                            str(k): str(v)
+                            for k, v in obj["cat"].items()
+                            if isinstance(k, str) and isinstance(v, str) and v in categorize.CATEGORIES
+                        }
+                    if isinstance(obj.get("cat_user"), dict):
+                        cat_user = {
+                            str(k): str(v)
+                            for k, v in obj["cat_user"].items()
+                            if isinstance(k, str) and isinstance(v, str) and v in categorize.CATEGORIES
+                        }
             except Exception:
                 en2zh = {}
                 zh2en = {}
                 names = {}
+                cat = {}
+                cat_user = {}
 
-        self._data = {"en2zh": en2zh, "zh2en": zh2en, "names": names}
+        self._data = {
+            "en2zh": en2zh,
+            "zh2en": zh2en,
+            "names": names,
+            "cat": cat,
+            "cat_user": cat_user,
+        }
         self._mtime = disk_mtime
         self._loaded = True
 
@@ -264,6 +297,8 @@ class TranslationCache:
             "en2zh": self._data["en2zh"],
             "zh2en": self._data["zh2en"],
             "names": self._data["names"],
+            "cat": self._data["cat"],
+            "cat_user": self._data["cat_user"],
         }
         content = json.dumps(payload, ensure_ascii=False, indent=2)
         tmp_name = f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -302,7 +337,7 @@ class TranslationCache:
                     pass
 
     def get(self, direction: str, key: str) -> Optional[str]:
-        if direction not in ("en2zh", "zh2en", "names") or not isinstance(key, str):
+        if direction not in ("en2zh", "zh2en", "names", "cat", "cat_user") or not isinstance(key, str):
             return None
         with self._lock:
             self._load_if_needed()
@@ -316,10 +351,14 @@ class TranslationCache:
                 nk = normalize_en(k)
                 if nk in bucket:
                     return bucket[nk]
+            elif direction in ("cat", "cat_user"):
+                nk = categorize.normalize_key(k)
+                if nk in bucket:
+                    return bucket[nk]
             return None
 
     def update(self, direction: str, mapping: Dict[str, str]) -> int:
-        if direction not in ("en2zh", "zh2en", "names") or not mapping:
+        if direction not in ("en2zh", "zh2en", "names", "cat", "cat_user") or not mapping:
             return 0
         with self._lock:
             self._load_if_needed()
@@ -329,9 +368,14 @@ class TranslationCache:
                 if not isinstance(raw_k, str) or not isinstance(raw_v, str):
                     continue
                 v = raw_v.strip()
-                k = normalize_en(raw_k) if direction in ("en2zh", "names") else raw_k.strip()
-                if not k or not v:
-                    continue
+                if direction in ("cat", "cat_user"):
+                    k = categorize.normalize_key(raw_k)
+                    if not k or v not in categorize.CATEGORIES:
+                        continue
+                else:
+                    k = normalize_en(raw_k) if direction in ("en2zh", "names") else raw_k.strip()
+                    if not k or not v:
+                        continue
                 if bucket.get(k) != v:
                     bucket[k] = v
                     changed += 1
@@ -351,6 +395,39 @@ class TranslationCache:
         with self._lock:
             self._load_if_needed()
             bucket = self._data["names"]
+            changed = False
+            if v:
+                if raw_k != nk and raw_k in bucket:
+                    del bucket[raw_k]
+                    changed = True
+                if bucket.get(nk) != v:
+                    bucket[nk] = v
+                    changed = True
+            else:
+                if nk in bucket:
+                    del bucket[nk]
+                    changed = True
+                if raw_k in bucket:
+                    del bucket[raw_k]
+                    changed = True
+            if changed:
+                self._save_atomic()
+            return changed
+
+    def set_cat_user(self, en: str, cat: str) -> bool:
+        """设置或清除用户自定义分类（cat 为空时删除，恢复自动分类）。"""
+        if not isinstance(en, str):
+            return False
+        raw_k = en.strip()
+        nk = categorize.normalize_key(raw_k)
+        if not nk:
+            return False
+        v = cat.strip() if isinstance(cat, str) else ""
+        if v and v not in categorize.CATEGORIES:
+            return False
+        with self._lock:
+            self._load_if_needed()
+            bucket = self._data["cat_user"]
             changed = False
             if v:
                 if raw_k != nk and raw_k in bucket:
@@ -505,6 +582,72 @@ def search_zh(
     return td.search_zh(q, limit=limit)
 
 
+def lookup_cat_one(
+    en: str,
+    table: Optional[categorize.CategoryTable] = None,
+    cache: Optional[TranslationCache] = None,
+) -> Optional[str]:
+    """单条标签分类查找：cat_user > is_r18 > table > cat 缓存 > rule_category > None。"""
+    if not isinstance(en, str):
+        return None
+    s = en.strip()
+    if not s:
+        return None
+    nk = categorize.normalize_key(s)
+    if not nk:
+        return None
+    tb = table if table is not None else categorize.get_default_table()
+    tc = cache if cache is not None else get_default_cache()
+
+    if tc is not None:
+        hit = tc.get("cat_user", s)
+        if hit and hit in categorize.CATEGORIES:
+            return hit
+    if categorize.is_r18(s):
+        return "r18"
+    if tb is not None:
+        hit = tb.get(nk)
+        if hit:
+            return hit
+    if tc is not None:
+        hit = tc.get("cat", s)
+        if hit and hit in categorize.CATEGORIES:
+            return hit
+    return categorize.rule_category(s)
+
+
+def lookup_cat(
+    texts: Iterable[str],
+    table: Optional[categorize.CategoryTable] = None,
+    cache: Optional[TranslationCache] = None,
+) -> Dict[str, str]:
+    """批量查找标签分类（查不到的不放进结果）。"""
+    tb = table if table is not None else categorize.get_default_table()
+    tc = cache if cache is not None else get_default_cache()
+    result: Dict[str, str] = {}
+    for raw in texts:
+        if not isinstance(raw, str):
+            continue
+        hit = lookup_cat_one(raw, table=tb, cache=tc)
+        if hit:
+            result[raw] = hit
+    return result
+
+
+def set_cat(
+    en: str,
+    cat: str,
+    table: Optional[categorize.CategoryTable] = None,
+    cache: Optional[TranslationCache] = None,
+) -> str:
+    """设置或清除（cat 为空）用户自定义分类，返回重新查到的分类（可能为空串）。"""
+    tb = table if table is not None else categorize.get_default_table()
+    tc = cache if cache is not None else get_default_cache()
+    if tc is not None:
+        tc.set_cat_user(en, cat)
+    return lookup_cat_one(en, table=tb, cache=tc) or ""
+
+
 # ---------------------------------------------------------------------------
 # 翻译提示词拼装与编号结果解析
 # ---------------------------------------------------------------------------
@@ -548,6 +691,32 @@ def build_translate_prompt(items: Sequence[str], direction: str) -> Tuple[str, s
         clean = _WS_RE.sub(" ", str(item).replace("\r", " ").replace("\n", " ")).strip()
         lines.append(f"{idx}. {clean}")
     return sys_prompt, "\n".join(lines)
+
+
+CLASSIFY_SYSTEM_PROMPT = (
+    "Classify each Stable Diffusion prompt tag into EXACTLY ONE category key from:\n"
+    "person, outfit, expression, action, camera, scene, style, prop, r18\n"
+    "Category definitions:\n"
+    "- person: character, count, hair, eyes, skin, body, makeup, animal ears/tail/wings/halo, character (series)\n"
+    "- outfit: worn items = outfit (clothes, footwear, headwear, jewelry, glasses, gloves, belt, hair accessories)\n"
+    "- expression: facial expression, gaze, eyes state, mouth, tears\n"
+    "- action: pose, gesture, interaction, holding something\n"
+    "- camera: angle, framing, shot type, focus, depth of field\n"
+    "- scene: background, location, furniture/room items, lighting, weather, plants/animals\n"
+    "- style: art style, quality, artist/copyright/character meta tags, watermark, text, comic, LoRA triggers\n"
+    "- prop: held items = prop (weapons, umbrella, phone, book, food, bag, plushie)\n"
+    "- r18: explicit sexual content = r18; suggestive but not explicit is NOT r18\n"
+    "Output ONLY one line per item in the exact format `1. key`, with no explanations or extra text."
+)
+
+
+def build_classify_prompt(items: Sequence[str]) -> Tuple[str, str]:
+    """拼装批量分类的 (system_prompt, user_prompt)。"""
+    lines: List[str] = []
+    for idx, item in enumerate(items, start=1):
+        clean = _WS_RE.sub(" ", str(item).replace("\r", " ").replace("\n", " ")).strip()
+        lines.append(f"{idx}. {clean}")
+    return CLASSIFY_SYSTEM_PROMPT, "\n".join(lines)
 
 
 def strip_thinking(text: str) -> str:

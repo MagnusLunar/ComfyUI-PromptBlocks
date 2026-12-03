@@ -89,6 +89,32 @@ export function normalizeEn(text) {
 }
 
 /**
+ * 分类分组定义（顺序与颜色按统一约定）。
+ */
+export const CATEGORIES = [
+  { key: "person", zh: "人物", color: "#f472b6" },
+  { key: "outfit", zh: "服装", color: "#a78bfa" },
+  { key: "expression", zh: "表情", color: "#facc15" },
+  { key: "action", zh: "动作", color: "#16a34a" },
+  { key: "camera", zh: "镜头", color: "#22d3ee" },
+  { key: "scene", zh: "场景环境", color: "#60a5fa" },
+  { key: "style", zh: "画风质量", color: "#fb923c" },
+  { key: "prop", zh: "道具", color: "#a3e635" },
+  { key: "r18", zh: "R18", color: "#ef4444" },
+];
+
+export const CATEGORY_KEY_SET = new Set(CATEGORIES.map((c) => c.key));
+
+/**
+ * 规范化分类查表键：去整体权重括号、下划线换空格、小写、合并空白。
+ */
+export function normalizeCatKey(text) {
+  if (!text) return "";
+  const { en } = unwrapWholeWeight(String(text));
+  return normalizeEn(en);
+}
+
+/**
  * 权重数值规范化（最多两位小数，消除 -0）。
  */
 export function roundWeight(w) {

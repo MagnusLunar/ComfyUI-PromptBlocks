@@ -214,10 +214,80 @@
       ["rain", "雨"],
       ["umbrella", "雨伞"],
       ["night", "夜晚"],
-      ["neon lights", "霓虹灯"]
+      ["neon lights", "霓虹灯"],
+      ["sword", "剑"],
+      ["book", "书"],
+      ["lantern", "灯笼"],
+      ["nsfw", "成人内容"],
+      ["nude", "裸体"],
+      ["uncensored", "无修正"]
     ];
 
     const dictMap = new Map(MINI_DICT.map(([en, zh]) => [en.toLowerCase(), zh]));
+
+    const FAKE_CATS = {
+      "1girl": "person",
+      "solo": "person",
+      "amiya (arknights)": "person",
+      "silver hair": "person",
+      "long hair": "person",
+      "bangs": "person",
+      "blue eyes": "person",
+      "red eyes": "person",
+      "porcelain skin": "person",
+      "cat ears": "person",
+      "hair ornament": "outfit",
+      "hair ribbon": "outfit",
+      "white dress": "outfit",
+      "red dress": "outfit",
+      "lace trim": "outfit",
+      "ribbon": "outfit",
+      "frills": "outfit",
+      "long sleeves": "outfit",
+      "puff sleeves": "outfit",
+      "white thighhighs": "outfit",
+      "black thighhighs": "outfit",
+      "mary janes": "outfit",
+      "looking at viewer": "expression",
+      "blush": "expression",
+      "gentle smile": "expression",
+      "smile": "expression",
+      "parted lips": "expression",
+      "standing": "action",
+      "cowboy shot": "camera",
+      "upper body": "camera",
+      "full body": "camera",
+      "depth of field": "camera",
+      "bokeh": "camera",
+      "horizontal 16:9": "camera",
+      "cinematic lighting": "style",
+      "rim lighting": "style",
+      "soft light": "style",
+      "masterpiece": "style",
+      "best quality": "style",
+      "highres": "style",
+      "ultra detailed": "style",
+      "3d": "style",
+      "cyberpunk": "style",
+      "sunlight": "scene",
+      "floating petals": "scene",
+      "wind": "scene",
+      "outdoors": "scene",
+      "garden": "scene",
+      "sunset": "scene",
+      "sky": "scene",
+      "clouds": "scene",
+      "rain": "scene",
+      "night": "scene",
+      "neon lights": "scene",
+      "umbrella": "prop",
+      "sword": "prop",
+      "book": "prop",
+      "lantern": "prop",
+      "nsfw": "r18",
+      "nude": "r18",
+      "uncensored": "r18"
+    };
 
     const FAKE_EN2ZH = {
       "volumetric mist": "体积雾气",
@@ -253,8 +323,9 @@
       "masterpiece，best quality, highres, ultra detailed, 1girl, solo, horizontal 16:9, <lora:demo_style:0.7>,",
       "amiya \\(arknights\\), ((silver hair)), long hair, bangs, hair ornament, hair ribbon, (blue eyes: 1.1), looking at viewer,",
       "blush, gentle smile, parted lips, porcelain skin, white dress, iridescent silk, lace trim, ribbon, frills,",
-      "long sleeves, puff sleeves, white thighhighs, mary janes, delicate fabric, standing, cowboy shot, depth of field,",
-      "bokeh, cinematic lighting, rim lighting, soft light, sunlight, volumetric mist, floating petals, wind, outdoors, garden, sunset, sky, clouds, 3d",
+      "long sleeves, puff sleeves, white thighhighs, mary janes, (delicate fabric:0.8), standing, cowboy shot, depth of field,",
+      "bokeh, cinematic lighting, rim lighting, soft light, sunlight, volumetric mist, floating petals, wind, outdoors, garden, sunset, sky, clouds, 3d,",
+      "lantern, book, nsfw, uncensored",
       "",
       "She stands quietly beside a stone balustrade in the sunlit courtyard, holding a (white lace umbrella:1.2) while warm petals drift past her shoulder.",
       "Soft golden hour light catches the edges of her silver hair and casts delicate shadows across the pleated white dress.",
@@ -281,6 +352,7 @@
     const nodeFrame = document.getElementById("nodeFrame");
 
     const userNames = new Map();
+    const userCats = new Map();
     const userEn2ZhCache = new Map();
     const userZh2EnCache = new Map();
 
@@ -314,13 +386,34 @@
       return new Promise((r) => setTimeout(r, ms));
     }
 
+    function lookupOneCatLocal(t) {
+      const norm = normEn(t);
+      if (!norm) return "";
+      if (userCats.has(norm)) return userCats.get(norm);
+      const unesc = norm.replace(/\\([()])/g, "$1");
+      return FAKE_CATS[norm] || FAKE_CATS[unesc] || "";
+    }
+
     async function fakeLookup(texts) {
       const translations = {};
+      const categories = {};
       for (const t of texts) {
         const hit = lookupOneEnLocal(t);
         if (hit) translations[t] = hit;
+        const cat = lookupOneCatLocal(t);
+        if (cat) categories[t] = cat;
       }
-      return { translations };
+      return { translations, categories };
+    }
+
+    async function fakeSetCat(en, cat) {
+      const norm = normEn(en);
+      if (norm) {
+        const v = String(cat || "").trim();
+        if (v) userCats.set(norm, v);
+        else userCats.delete(norm);
+      }
+      return { ok: true, en, cat: lookupOneCatLocal(en) };
     }
 
     async function fakeLookupZh(texts) {
@@ -414,6 +507,7 @@
       lookup: fakeLookup,
       lookupZh: fakeLookupZh,
       rename: fakeRename,
+      setCat: fakeSetCat,
       search: fakeSearch,
       translate: fakeTranslate,
       hasAnnotateNode: () => chkHasAnnotate.checked,
@@ -475,11 +569,14 @@
           ),
         ];
         const annotMap = {};
+        const catsMap = {};
         const missingEn = [];
         for (const e of enList) {
           const hit = lookupOneEnLocal(e);
           if (hit) annotMap[e] = hit;
           else missingEn.push(e);
+          const cat = lookupOneCatLocal(e);
+          if (cat) catsMap[e] = cat;
         }
         if (missingEn.length > 0 && !chkNoClip.checked) {
           try {
@@ -496,7 +593,8 @@
           }
         }
         editor.applyAnnotations(annotMap);
-        editor.setNotice("模拟出图完成（已应用 translated / annot）", "info", 3000);
+        editor.applyCategories(catsMap);
+        editor.setNotice("模拟出图完成（已应用 translated / annot / cats）", "info", 3000);
       } else {
         editor.setNotice("模拟出图完成（已应用 translated）", "info", 3000);
       }

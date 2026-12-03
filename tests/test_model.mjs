@@ -7,11 +7,14 @@ import { fileURLToPath } from "node:url";
 import {
   analyzeCleanup,
   canWeight,
+  CATEGORIES,
+  CATEGORY_KEY_SET,
   clauseLike,
   detectWarnings,
   duplicates,
   formatWeight,
   normalize,
+  normalizeCatKey,
   parse,
   parseWeightedSpans,
   serialize,
@@ -424,4 +427,14 @@ test("duplicates：检测多处出现的加权短语，忽略停用块并避免�
   assert.equal(spans[0].phrase, "blue sky");
   assert.equal(spans[0].weight, 1.2);
   assert.equal(spans[1].weight, -0.4);
+});
+
+test("normalizeCatKey & CATEGORIES：去整体权重括号、下划线转空格、小写、合并空白", () => {
+  assert.equal(normalizeCatKey("  Long_Hair  "), "long hair");
+  assert.equal(normalizeCatKey("(silver_hair:1.25)"), "silver hair");
+  assert.equal(normalizeCatKey("Amiya  \\(Arknights\\)"), "amiya \\(arknights\\)");
+  assert.equal(normalizeCatKey(""), "");
+  assert.equal(CATEGORIES.length, 9);
+  assert.equal(CATEGORY_KEY_SET.has("outfit"), true);
+  assert.equal(CATEGORY_KEY_SET.has("unknown"), false);
 });
