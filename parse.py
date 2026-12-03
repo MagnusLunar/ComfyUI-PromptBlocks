@@ -1019,3 +1019,13 @@ def serialize(blocks: Sequence[Dict[str, Any]], clean: bool = True) -> str:
             sep = ", "
         out += sep + curr_text
     return out
+
+
+def draft_fingerprint(text: str) -> str:
+    """计算上游草稿文本的指纹：<UTF-8 字节数>:<FNV-1a 32 位小写 8 位十六进制>。"""
+    s = "" if text is None else str(text)
+    raw = s.encode("utf-8")
+    h = 0x811C9DC5
+    for b in raw:
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return f"{len(raw)}:{h:08x}"

@@ -1437,3 +1437,21 @@ export function shouldBeSentence(inputText, translatedEn = "") {
   }
   return countWords(en || src) >= 6;
 }
+
+const UTF8_ENCODER = new TextEncoder();
+
+/**
+ * 计算草稿文本的 FNV-1a 指纹（"<UTF-8 字节数>:<8 位小写十六进制>"）。
+ * @param {string} text
+ * @returns {string}
+ */
+export function draftFingerprint(text) {
+  const s = text == null ? "" : String(text);
+  const bytes = UTF8_ENCODER.encode(s);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= bytes[i];
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${bytes.length}:${h.toString(16).padStart(8, "0")}`;
+}

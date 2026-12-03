@@ -154,6 +154,7 @@
 
   <script type="module">
     import { createEditor } from "../web/ui.js";
+    import { draftFingerprint } from "../web/model.js";
 
     // 内置小词库（模拟 data/tags.tsv，故意留少量词不放进去以测试模型翻译）
     const MINI_DICT = [
@@ -484,20 +485,36 @@
 
     function updateDebug(st) {
       const clean = st.clean !== false;
+      const lock = Boolean(st.lock);
       let stateStr = "";
       if (st.dirty) {
-        const obj = { v: 1, dirty: true, draft: st.draft, blocks: st.blocks, out: st.out };
-        if (!clean) obj.opts = { clean: false };
+        const obj = {
+          v: 1,
+          dirty: true,
+          draft: "",
+          src: draftFingerprint(st.draft || ""),
+          blocks: st.blocks,
+          out: st.out,
+        };
+        if (!clean || lock) {
+          const opts = {};
+          if (!clean) opts.clean = false;
+          if (lock) opts.lock = true;
+          obj.opts = opts;
+        }
         stateStr = JSON.stringify(obj);
-      } else if (!clean) {
-        stateStr = JSON.stringify({ opts: { clean: false } });
+      } else if (!clean || lock) {
+        const opts = {};
+        if (!clean) opts.clean = false;
+        if (lock) opts.lock = true;
+        stateStr = JSON.stringify({ opts });
       }
       stateTag.textContent = st.dirty
         ? `state = JSON (${stateStr.length} 字符)`
-        : clean
-          ? 'state = "" (未改过，仅自动清洗)'
-          : 'state = {"opts":{"clean":false}} (未改过，关整理原样透传)';
-      debugMeta.textContent = `dirty=${st.dirty} | clean=${clean} | 块数=${st.blocks.length} | 草稿长度=${st.draft.length}`;
+        : !clean || lock
+          ? `state = ${stateStr}`
+          : 'state = "" (未改过，仅自动清洗)';
+      debugMeta.textContent = `dirty=${st.dirty} | clean=${clean} | lock=${lock} | 块数=${st.blocks.length} | 草稿长度=${st.draft.length}`;
       debugOut.textContent = st.out || "(空)";
       debugState.textContent = stateStr ? stateStr.slice(0, 600) + (stateStr.length > 600 ? "..." : "") : '""';
     }

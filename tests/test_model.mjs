@@ -11,6 +11,7 @@ import {
   CATEGORY_KEY_SET,
   clauseLike,
   detectWarnings,
+  draftFingerprint,
   duplicates,
   formatWeight,
   normalize,
@@ -437,4 +438,12 @@ test("normalizeCatKey & CATEGORIES：去整体权重括号、下划线转空格�
   assert.equal(CATEGORIES.length, 9);
   assert.equal(CATEGORY_KEY_SET.has("outfit"), true);
   assert.equal(CATEGORY_KEY_SET.has("unknown"), false);
+});
+
+test("draftFingerprint：FNV-1a 32 位指纹向量", () => {
+  assert.equal(draftFingerprint(""), "0:811c9dc5");
+  assert.equal(draftFingerprint("1girl, solo"), "11:7b8a7d8d");
+  assert.equal(draftFingerprint("中文，测试"), "15:438d2a4c");
+  assert.equal(draftFingerprint("smile 😀"), "10:a78429a0");
+  assert.equal(draftFingerprint("masterpiece,\nbest quality"), "25:50eb9046");
 });

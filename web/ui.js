@@ -253,6 +253,15 @@ function injectStyles() {
   background: rgba(239, 68, 68, 0.24);
   border-color: #ef4444;
 }
+.pb-btn-lock-on {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(181, 134, 26, 0.24);
+}
+.pb-btn-lock-on:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.34);
+  border-color: #f59e0b;
+}
 
 .pb-add-wrap {
   position: relative;
@@ -967,8 +976,10 @@ export function createEditor(root, opts = {}) {
   let state = {
     dirty: false,
     clean: true,
+    lock: false,
     draft: "",
     pendingDraft: null,
+    prevGroup: null,
     blocks: [],
     out: "",
   };
@@ -1091,6 +1102,8 @@ export function createEditor(root, opts = {}) {
   const btnToggleClean = makeBtn("自动整理：开");
   btnToggleClean.title =
     "自动修正全角标点、多余的空格和逗号，删掉 <lora:…>、BREAK，把 ((词)) 换成 (词:1.21)。只改格式，不改词序。点一下关闭。";
+  const btnToggleLock = makeBtn("📌 锁定：关");
+  btnToggleLock.title = "开着时，上游换了新提示词也不载入，出图一直用积木里的内容";
 
   btnGroup.appendChild(btnTranslateAll);
   btnGroup.appendChild(btnCopyAll);
@@ -1099,6 +1112,7 @@ export function createEditor(root, opts = {}) {
   btnGroup.appendChild(btnUndo);
   btnGroup.appendChild(btnRedo);
   btnGroup.appendChild(btnToggleClean);
+  btnGroup.appendChild(btnToggleLock);
 
   const addWrap = document.createElement("div");
   addWrap.className = "pb-add-wrap";
@@ -1287,10 +1301,17 @@ export function createEditor(root, opts = {}) {
     btnToggleClean.classList.toggle("pb-btn-clean-off", !state.clean);
   }
 
+  function updateLockButton() {
+    btnToggleLock.textContent = state.lock ? "📌 锁定：开" : "📌 锁定：关";
+    btnToggleLock.title = "开着时，上游换了新提示词也不载入，出图一直用积木里的内容";
+    btnToggleLock.classList.toggle("pb-btn-lock-on", state.lock);
+  }
+
   function emitChange() {
     onChangeCb({
       dirty: state.dirty,
       clean: state.clean,
+      lock: state.lock,
       draft: state.draft,
       blocks: stripTransient(state.blocks),
       out: state.out,
@@ -1522,11 +1543,24 @@ export function createEditor(root, opts = {}) {
     countLabel.textContent = `${tags} 个标签 · ${sents} 句${state.dirty ? " · 已修改" : ""}`;
     tagsTitle.textContent = `标签 (${tags})`;
     sentTitle.textContent = `句子 (${sents}) — 可划选短语单独调权重`;
-    banner.classList.toggle("pb-show", state.dirty && state.pendingDraft !== null);
+    if (state.lock && state.dirty && state.pendingDraft !== null) {
+      bannerText.textContent = "上游有新提示词（已锁定，未载入）";
+      bannerBtn.textContent = "载入";
+      banner.classList.add("pb-show");
+    } else if (state.prevGroup !== null) {
+      bannerText.textContent = "已载入新提示词";
+      bannerBtn.textContent = "回到上一组修改";
+      banner.classList.add("pb-show");
+    } else {
+      banner.classList.remove("pb-show");
+    }
   }
 
   function commitMutation({ markDirty = true, recordHistory = true, updateTextarea = true } = {}) {
-    if (markDirty) state.dirty = true;
+    if (markDirty) {
+      state.dirty = true;
+      state.prevGroup = null;
+    }
     syncOutputAndDuplicates(updateTextarea);
     renderBlocks();
     emitChange();
@@ -2791,10 +2825,23 @@ export function createEditor(root, opts = {}) {
 
   // ---------- 工具条操作 ----------
   bannerBtn.addEventListener("click", () => {
-    if (state.pendingDraft === null) return;
-    const nextDraft = state.pendingDraft;
-    state.pendingDraft = null;
-    applyNewDraft(nextDraft, true);
+    if (state.lock && state.dirty && state.pendingDraft !== null) {
+      const nextDraft = state.pendingDraft;
+      state.pendingDraft = null;
+      autoReloadDraft(nextDraft);
+      return;
+    }
+    if (state.prevGroup !== null) {
+      pushHistory();
+      state.blocks = cloneBlocks(state.prevGroup.blocks);
+      state.dirty = true;
+      state.prevGroup = null;
+      hidePopoverImmediate();
+      closeRenamePopover();
+      syncOutputAndDuplicates(true);
+      renderBlocks();
+      emitChange();
+    }
   });
 
   btnCopyAll.addEventListener("click", () => {
@@ -2810,6 +2857,7 @@ export function createEditor(root, opts = {}) {
     pushHistory();
     state.dirty = false;
     state.pendingDraft = null;
+    state.prevGroup = null;
     const info = analyzeCleanup(state.draft, { clean: state.clean });
     state.blocks = info.blocks;
     renderCleanupInfo(info.notes, info.extraTags, state.clean);
@@ -2886,6 +2934,27 @@ export function createEditor(root, opts = {}) {
     }
   });
 
+  btnToggleLock.addEventListener("click", () => {
+    state.lock = !state.lock;
+    updateLockButton();
+    if (state.lock) {
+      if (!state.dirty) {
+        state.dirty = true;
+        updateCounts();
+      }
+      emitChange();
+      return;
+    }
+    if (state.dirty && state.pendingDraft !== null) {
+      const nextDraft = state.pendingDraft;
+      state.pendingDraft = null;
+      autoReloadDraft(nextDraft);
+    } else {
+      updateCounts();
+      emitChange();
+    }
+  });
+
   function doUndo() {
     if (undoStack.length === 0) return;
     redoStack.push({
@@ -2897,6 +2966,7 @@ export function createEditor(root, opts = {}) {
     state.dirty = prev.dirty;
     state.draft = prev.draft;
     state.blocks = prev.blocks;
+    state.prevGroup = null;
     hidePopoverImmediate();
     syncOutputAndDuplicates(true);
     renderBlocks();
@@ -2915,6 +2985,7 @@ export function createEditor(root, opts = {}) {
     state.dirty = next.dirty;
     state.draft = next.draft;
     state.blocks = next.blocks;
+    state.prevGroup = null;
     hidePopoverImmediate();
     syncOutputAndDuplicates(true);
     renderBlocks();
@@ -3540,16 +3611,26 @@ export function createEditor(root, opts = {}) {
     return applyTranslatedNow(translatedMap);
   }
 
+  function autoReloadDraft(draftStr) {
+    state.prevGroup = { blocks: cloneBlocks(state.blocks), dirty: true };
+    applyNewDraft(draftStr, true);
+    updateCounts();
+  }
+
   // ---------- 外部 API ----------
   function setDraft(text, { force = false } = {}) {
     const draftStr = text == null ? "" : String(text);
     if (!state.dirty || force) {
+      state.prevGroup = null;
       applyNewDraft(draftStr, false);
       return;
     }
-    if (draftStr !== state.draft) {
+    if (draftStr === state.draft) return;
+    if (state.lock) {
       state.pendingDraft = draftStr;
       updateCounts();
+    } else {
+      autoReloadDraft(draftStr);
     }
   }
 
@@ -3559,9 +3640,12 @@ export function createEditor(root, opts = {}) {
     pendingTranslated = null;
     state.dirty = Boolean(saved.dirty);
     state.clean = saved.clean === false || saved.opts?.clean === false ? false : true;
+    state.lock = Boolean(saved.lock || saved.opts?.lock);
     updateCleanButton();
+    updateLockButton();
     state.draft = typeof saved.draft === "string" ? saved.draft : "";
     state.pendingDraft = null;
+    state.prevGroup = null;
     const draftInfo = !state.dirty && state.draft ? analyzeCleanup(state.draft, { clean: state.clean }) : null;
     if (Array.isArray(saved.blocks) && saved.blocks.length > 0) {
       // 重新编号：页面刷新后编号计数从头开始，沿用旧编号会和新块撞号
@@ -3594,6 +3678,7 @@ export function createEditor(root, opts = {}) {
     return {
       dirty: state.dirty,
       clean: state.clean,
+      lock: state.lock,
       draft: state.draft,
       blocks: stripTransient(state.blocks),
       out: state.out,

@@ -10,6 +10,7 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { createEditor } from "./ui.js";
+import { draftFingerprint } from "./model.js";
 
 const DEFAULT_WIDTH = 760;
 const DEFAULT_HEIGHT = 700;
@@ -161,24 +162,55 @@ function deepCloneJson(obj) {
 /** 送进后端的 state：不带译文和 id，补中文 / 改译名就不会让下次运行白白重算。 */
 function stateForBackend(payload) {
   const clean = payload?.clean !== false;
+  const lock = Boolean(payload?.lock);
   if (payload?.dirty) {
     const obj = {
       v: 1,
       dirty: true,
       draft: "",
+      src: draftFingerprint(payload.draft || ""),
       blocks: (payload.blocks || []).map((b) => ({ kind: b.kind, en: b.en, w: b.w, off: !!b.off })),
       out: payload.out,
     };
-    if (!clean) {
-      obj.opts = { clean: false };
+    if (!clean || lock) {
+      const opts = {};
+      if (!clean) opts.clean = false;
+      if (lock) opts.lock = true;
+      obj.opts = opts;
     }
     return JSON.stringify(obj);
   }
-  // 没改过但关了整理：只存 opts，不存 out，后端照常走“没改过”分支原样输出 draft
-  if (!clean) {
-    return JSON.stringify({ opts: { clean: false } });
+  // 没改过但关了整理（或锁定）：只存 opts，不存 out，后端照常走“没改过”分支原样输出 draft
+  if (!clean || lock) {
+    const opts = {};
+    if (!clean) opts.clean = false;
+    if (lock) opts.lock = true;
+    return JSON.stringify({ opts });
   }
   return "";
+}
+
+function buildNodeStatePayload(st) {
+  const clean = st.clean !== false;
+  const lock = Boolean(st.lock);
+  if (st.dirty) {
+    return {
+      v: 1,
+      dirty: true,
+      clean,
+      lock,
+      draft: st.draft,
+      blocks: st.blocks,
+      out: st.out,
+    };
+  }
+  return {
+    v: 1,
+    clean,
+    lock,
+    draft: st.draft,
+    blocks: st.blocks,
+  };
 }
 
 /** 旧工作流多一个“使用积木”开关，值会错位：按内容找 state，不靠位置。 */
@@ -615,32 +647,11 @@ app.registerExtension({
       const syncStateToNode = (st) => {
         if (syncingFromConfig || removed) return;
         node.properties = node.properties || {};
-        const clean = st.clean !== false;
-        if (st.dirty) {
-          const payload = {
-            v: 1,
-            dirty: true,
-            clean,
-            draft: st.draft,
-            blocks: st.blocks,
-            out: st.out,
-          };
-          if (stateWidget) {
-            stateWidget.value = stateForBackend(payload);
-          }
-          node.properties.pb_view = deepCloneJson(payload);
-        } else {
-          // 没改过时：整理开写空串，整理关只写 opts（不含 out）；仅用 properties.pb_view 保存显示快照
-          if (stateWidget) {
-            stateWidget.value = stateForBackend({ dirty: false, clean });
-          }
-          node.properties.pb_view = deepCloneJson({
-            v: 1,
-            clean,
-            draft: st.draft,
-            blocks: st.blocks,
-          });
+        const payload = buildNodeStatePayload(st);
+        if (stateWidget) {
+          stateWidget.value = stateForBackend(payload);
         }
+        node.properties.pb_view = deepCloneJson(payload);
       };
 
       const editor = createEditor(container, {
@@ -731,6 +742,7 @@ app.registerExtension({
       try {
         let restored = false;
         let savedClean = true;
+        let savedLock = false;
         const rawState = findSavedState(info, stateWidget);
         if (stateWidget) stateWidget.value = rawState;
         if (rawState) {
@@ -740,23 +752,33 @@ app.registerExtension({
               if (parsed.opts && typeof parsed.opts === "object" && parsed.opts.clean === false) {
                 savedClean = false;
               }
+              if (parsed.opts?.lock === true || parsed.lock === true) {
+                savedLock = true;
+              }
               if (parsed.dirty && typeof parsed.out === "string") {
                 // 译文、草稿在 pb_view 里；输出一致就用它，不一致（旧文件 / 手改）才用 state
                 const full = this.properties?.pb_view;
                 const src = full && full.dirty && full.out === parsed.out ? full : parsed;
-                editor.loadState(deepCloneJson({ ...src, clean: savedClean }));
+                editor.loadState(
+                  deepCloneJson({
+                    ...src,
+                    clean: savedClean,
+                    lock: Boolean(src.lock || src.opts?.lock || savedLock),
+                  })
+                );
                 restored = true;
               }
             }
           } catch {
             // 损坏的 state 回退到 pb_view（开关默认开）
             savedClean = true;
+            savedLock = false;
           }
         }
 
         if (!restored) {
           if (stateWidget) {
-            stateWidget.value = savedClean ? "" : JSON.stringify({ opts: { clean: false } });
+            stateWidget.value = stateForBackend({ dirty: false, clean: savedClean, lock: savedLock });
           }
           const view = this.properties?.pb_view;
           if (view && typeof view === "object") {
@@ -764,11 +786,12 @@ app.registerExtension({
             editor.loadState({
               dirty: false,
               clean: savedClean,
+              lock: Boolean(copy?.lock || copy?.opts?.lock || savedLock),
               draft: copy?.draft || "",
               blocks: Array.isArray(copy?.blocks) ? copy.blocks : [],
             });
           } else {
-            editor.loadState({ dirty: false, clean: savedClean, draft: "", blocks: [] });
+            editor.loadState({ dirty: false, clean: savedClean, lock: savedLock, draft: "", blocks: [] });
           }
         }
       } finally {
@@ -789,16 +812,10 @@ app.registerExtension({
       const stateWidget = this._pbStateWidget;
       if (editor) {
         const st = editor.getState();
-        const clean = st.clean !== false;
+        const payload = buildNodeStatePayload(st);
         o.properties = o.properties || {};
-        if (st.dirty) {
-          const payload = { v: 1, dirty: true, clean, draft: st.draft, blocks: st.blocks, out: st.out };
-          if (stateWidget) stateWidget.value = stateForBackend(payload);
-          o.properties.pb_view = deepCloneJson(payload);
-        } else {
-          if (stateWidget) stateWidget.value = stateForBackend({ dirty: false, clean });
-          o.properties.pb_view = deepCloneJson({ v: 1, clean, draft: st.draft, blocks: st.blocks });
-        }
+        if (stateWidget) stateWidget.value = stateForBackend(payload);
+        o.properties.pb_view = deepCloneJson(payload);
         // 确保序列化数组中的 state 值与最新一致
         if (stateWidget && Array.isArray(this.widgets) && Array.isArray(o.widgets_values)) {
           const idx = this.widgets.indexOf(stateWidget);

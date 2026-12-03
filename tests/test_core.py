@@ -887,5 +887,112 @@ class TestCategoryBackend(unittest.TestCase):
         self.assertIsNone(self.cache.get("cat", "bad_tag"))
 
 
+class TestDraftFingerprintAndAutoReload(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tsv = Path(self.tmp.name) / "tags.tsv"
+        self.tsv.write_text("1girl\t1个女孩\n", encoding="utf-8")
+        self.td = core.TagDict(self.tsv)
+        self.cache = core.TranslationCache(Path(self.tmp.name) / "user_cache.json")
+        self.node = nodes.PromptBlocks()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_draft_fingerprint_vectors(self):
+        vectors = [
+            ("", "0:811c9dc5"),
+            ("1girl, solo", "11:7b8a7d8d"),
+            ("中文，测试", "15:438d2a4c"),
+            ("smile 😀", "10:a78429a0"),
+            ("masterpiece,\nbest quality", "25:50eb9046"),
+        ]
+        for text, expected in vectors:
+            with self.subTest(text=text):
+                self.assertEqual(pb_parse.draft_fingerprint(text), expected)
+
+    def test_auto_reload_when_upstream_changed(self):
+        old_draft = "1girl, solo"
+        old_fp = pb_parse.draft_fingerprint(old_draft)
+        new_draft = "1girl，  long_hair, <lora:x:0.8>"
+        new_norm, _ = pb_parse.normalize(new_draft)
+
+        # 1) 改过 + src 与 text 相同 -> 输出 out，无 reloaded
+        state_same = json.dumps({"v": 1, "dirty": True, "out": "edited prompt", "src": old_fp})
+        r_same = self.node.run(text=old_draft, state=state_same, tag_dict=self.td, cache=self.cache)
+        self.assertEqual(r_same["result"], ("edited prompt",))
+        self.assertNotIn("reloaded", r_same["ui"])
+
+        # 2) src 不同 + 未锁定（整理默认开） -> 输出整理后的新 text，ui 带 reloaded: [True]
+        r_diff = self.node.run(text=new_draft, state=state_same, tag_dict=self.td, cache=self.cache)
+        self.assertEqual(r_diff["result"], (new_norm,))
+        self.assertEqual(r_diff["ui"], {"draft": [new_draft], "used": [new_norm], "reloaded": [True]})
+
+        # 2b) src 不同 + 未锁定 + clean:false -> 输出原始新 text，ui 带 reloaded: [True]
+        state_clean_off = json.dumps(
+            {"v": 1, "dirty": True, "out": "edited prompt", "src": old_fp, "opts": {"clean": False}}
+        )
+        r_diff_raw = self.node.run(
+            text=new_draft, state=state_clean_off, tag_dict=self.td, cache=self.cache
+        )
+        self.assertEqual(r_diff_raw["result"], (new_draft,))
+        self.assertEqual(
+            r_diff_raw["ui"], {"draft": [new_draft], "used": [new_draft], "reloaded": [True]}
+        )
+
+        # 3) src 不同但 opts.lock 为 true -> 输出 out，无 reloaded
+        state_locked = json.dumps(
+            {"v": 1, "dirty": True, "out": "edited prompt", "src": old_fp, "opts": {"lock": True}}
+        )
+        r_locked = self.node.run(
+            text=new_draft, state=state_locked, tag_dict=self.td, cache=self.cache
+        )
+        self.assertEqual(r_locked["result"], ("edited prompt",))
+        self.assertNotIn("reloaded", r_locked["ui"])
+
+        # 4) state 没有 src（旧存档） -> 输出 out，无 reloaded
+        state_legacy = json.dumps({"v": 1, "dirty": True, "out": "edited prompt"})
+        r_legacy = self.node.run(
+            text=new_draft, state=state_legacy, tag_dict=self.td, cache=self.cache
+        )
+        self.assertEqual(r_legacy["result"], ("edited prompt",))
+        self.assertNotIn("reloaded", r_legacy["ui"])
+
+    def test_check_lazy_status_skips_clip_when_upstream_changed(self):
+        old_fp = pb_parse.draft_fingerprint("1girl, solo")
+        zh_blocks = [{"kind": "tag", "en": "未命中中文词", "w": 1}]
+
+        # src 与 text 一致 -> 需要 clip
+        state_same = json.dumps(
+            {"v": 1, "dirty": True, "out": "未命中中文词", "src": old_fp, "blocks": zh_blocks}
+        )
+        self.assertEqual(
+            self.node.check_lazy_status("1girl, solo", state_same, None, self.td, self.cache),
+            ["clip"],
+        )
+
+        # 上游换了 -> 不需要 clip
+        self.assertEqual(
+            self.node.check_lazy_status("2girls", state_same, None, self.td, self.cache),
+            [],
+        )
+
+        # 锁定了即使上游换了仍需要 clip
+        state_locked = json.dumps(
+            {
+                "v": 1,
+                "dirty": True,
+                "out": "未命中中文词",
+                "src": old_fp,
+                "blocks": zh_blocks,
+                "opts": {"lock": True},
+            }
+        )
+        self.assertEqual(
+            self.node.check_lazy_status("2girls", state_locked, None, self.td, self.cache),
+            ["clip"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

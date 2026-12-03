@@ -100,6 +100,34 @@ def _parse_state_and_zh_blocks(state: Any) -> Tuple[Optional[str], List[Dict[str
     return out_str, zh_blocks, clean_enabled
 
 
+def _parse_state_meta(state: Any) -> Tuple[Optional[str], bool]:
+    """解析 state 中的 src 指纹与 opts.lock 标志，解析失败一律返回 (None, False)。"""
+    if not isinstance(state, str) or not state.strip():
+        return None, False
+    try:
+        parsed = json.loads(state)
+    except Exception:
+        return None, False
+    if not isinstance(parsed, dict):
+        return None, False
+
+    raw_src = parsed.get("src")
+    src = raw_src if isinstance(raw_src, str) and raw_src else None
+    opts = parsed.get("opts")
+    locked = isinstance(opts, dict) and opts.get("lock") is True
+    return src, locked
+
+
+def _is_upstream_changed(out_str: Optional[str], state: Any, draft: str) -> bool:
+    """判断已有修改（out_str 非空）且未锁定时，上游草稿相对 src 指纹是否已变化。"""
+    if out_str is None:
+        return False
+    src, locked = _parse_state_meta(state)
+    if locked or src is None:
+        return False
+    return src != pb_parse.draft_fingerprint(draft)
+
+
 def _aggregate_zh_meta(zh_blocks: Sequence[Dict[str, Any]]) -> Dict[str, Dict[str, bool]]:
     """按原始中文聚合块属性（保序去重）。"""
     meta: Dict[str, Dict[str, bool]] = {}
@@ -186,6 +214,9 @@ class PromptBlocks:
             out_str, zh_blocks, _ = _parse_state_and_zh_blocks(state)
             if out_str is None or not zh_blocks:
                 return []
+            draft = "" if text is None else str(text)
+            if _is_upstream_changed(out_str, state, draft):
+                return []
             td = tag_dict if tag_dict is not None else core.get_default_dict()
             tc = cache if cache is not None else core.get_default_cache()
             for orig_zh in _aggregate_zh_meta(zh_blocks):
@@ -208,7 +239,8 @@ class PromptBlocks:
     ) -> Dict[str, Any]:
         draft = "" if text is None else str(text)
         out_str, zh_blocks, clean_enabled = _parse_state_and_zh_blocks(state)
-        if out_str is None:
+
+        def _run_draft(reloaded: bool = False) -> Dict[str, Any]:
             used = draft
             if clean_enabled:
                 try:
@@ -218,10 +250,19 @@ class PromptBlocks:
                         raise
                     logger.warning("PromptBlocks normalize failed: %s", exc)
                     used = draft
+            ui: Dict[str, Any] = {"draft": [draft], "used": [used]}
+            if reloaded:
+                ui["reloaded"] = [True]
             return {
-                "ui": {"draft": [draft], "used": [used]},
+                "ui": ui,
                 "result": (used,),
             }
+
+        if out_str is None:
+            return _run_draft(reloaded=False)
+
+        if _is_upstream_changed(out_str, state, draft):
+            return _run_draft(reloaded=True)
 
         used = out_str
         if not zh_blocks:
