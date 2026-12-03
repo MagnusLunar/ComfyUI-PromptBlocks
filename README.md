@@ -17,12 +17,12 @@
 
 无需安装任何额外依赖，下载后重启 ComfyUI 即可使用：
 
-- **方法一（ComfyUI Manager）**：上架后在 Manager 中搜索 `ComfyUI-PromptBlocks` 安装。
+- **方法一（ComfyUI Manager）**：打开 Manager，选择“通过 Git 地址安装”（Install via Git URL），粘贴 `https://github.com/MagnusLunar/ComfyUI-PromptBlocks`。
 - **方法二（Git 克隆）**：在 `ComfyUI/custom_nodes/` 目录下执行：
   ```bash
   git clone https://github.com/MagnusLunar/ComfyUI-PromptBlocks
   ```
-- **方法三（手动下载）**：下载仓库压缩包，解压到 `ComfyUI/custom_nodes/ComfyUI-PromptBlocks` 目录。
+- **方法三（手动下载）**：在仓库页面点 Code → Download ZIP，解压到 `ComfyUI/custom_nodes/` 下，把文件夹名 `ComfyUI-PromptBlocks-main` 改成 `ComfyUI-PromptBlocks`。
 
 安装完成后重启 ComfyUI。
 
