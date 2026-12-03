@@ -2,7 +2,7 @@
 
 面向 ComfyUI 的中英对照可视化提示词编辑节点：把长串英文提示词拆成一块块积木，直观查看中文对照、调权重、拖动排序、用中文直接加词。
 
-<!-- 截图：docs/screenshot.png，待补 -->
+![提示词积木界面](https://raw.githubusercontent.com/MagnusLunar/ComfyUI-PromptBlocks/main/docs/screenshot.png)
 
 ## 能做什么
 
