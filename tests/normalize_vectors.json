@@ -1,0 +1,247 @@
+[
+  {
+    "name": "空串",
+    "input": "",
+    "expected_text": "",
+    "expected_notes": []
+  },
+  {
+    "name": "标准提示词无改动",
+    "input": "1girl, solo, (silver hair:1.2), She smiles softly.",
+    "expected_text": "1girl, solo, (silver hair:1.2), She smiles softly.",
+    "expected_notes": []
+  },
+  {
+    "name": "全角标点改半角与补空格",
+    "input": "1girl，solo，（long hair：1.2），She smiles softly。What？Yes！",
+    "expected_text": "1girl, solo, (long hair:1.2), She smiles softly. What? Yes!",
+    "expected_notes": [
+      {"type": "punct", "n": 14}
+    ]
+  },
+  {
+    "name": "全角引号顿号与全角句点",
+    "input": "“hello”，‘world’、cat．dog",
+    "expected_text": "\"hello\", 'world', cat.dog",
+    "expected_notes": [
+      {"type": "punct", "n": 9}
+    ]
+  },
+  {
+    "name": "小写句点大写补空格与数字保护",
+    "input": "1girl,solo;smiles.She holds 1.5 cups, 16:9, 2.5D, v2.5",
+    "expected_text": "1girl, solo; smiles. She holds 1.5 cups, 16:9, 2.5D, v2.5",
+    "expected_notes": [
+      {"type": "punct", "n": 3}
+    ]
+  },
+  {
+    "name": "标点前多余空格清理",
+    "input": "1girl , solo ; blue eyes . Wait ! Really ?",
+    "expected_text": "1girl, solo; blue eyes. Wait! Really?",
+    "expected_notes": [
+      {"type": "punct", "n": 5}
+    ]
+  },
+  {
+    "name": "重复逗号与首尾逗号清理",
+    "input": ", , 1girl,, solo, , blue eyes, ",
+    "expected_text": "1girl, solo, blue eyes",
+    "expected_notes": [
+      {"type": "punct", "n": 5}
+    ]
+  },
+  {
+    "name": "重复句点与省略号保留",
+    "input": "She smiles.. She whispers... Wait.... Done., Next ,. End",
+    "expected_text": "She smiles. She whispers... Wait... Done. Next. End",
+    "expected_notes": [
+      {"type": "punct", "n": 5}
+    ]
+  },
+  {
+    "name": "权重冒号后空格清理",
+    "input": "(long hair: 1.2), (blue eyes:   -0.5), 16: 9",
+    "expected_text": "(long hair:1.2), (blue eyes:-0.5), 16: 9",
+    "expected_notes": [
+      {"type": "punct", "n": 2}
+    ]
+  },
+  {
+    "name": "删除 LoRA Lyco Hypernet 语法",
+    "input": "<lora:style_a:0.8>, 1girl, <lyco:face:0.6>, solo, <hypernet:old:0.5>",
+    "expected_text": "1girl, solo",
+    "expected_notes": [
+      {"type": "lora", "items": ["<lora:style_a:0.8>", "<lyco:face:0.6>", "<hypernet:old:0.5>"]}
+    ]
+  },
+  {
+    "name": "删除独立大写 BREAK 且不误伤普通词",
+    "input": "1girl, BREAK, breakfast, break, BREAK solo",
+    "expected_text": "1girl, breakfast, break, solo",
+    "expected_notes": [
+      {"type": "break", "n": 2}
+    ]
+  },
+  {
+    "name": "SD 括号权重换算多层与单层",
+    "input": "(blue eyes), ((silver hair)), (((masterpiece))), [blurry], [[bad hands]]",
+    "expected_text": "(blue eyes:1.1), (silver hair:1.21), (masterpiece:1.33), (blurry:0.9), (bad hands:0.81)",
+    "expected_notes": [
+      {
+        "type": "sd_weight",
+        "items": [
+          {"from": "(blue eyes)", "to": "(blue eyes:1.1)"},
+          {"from": "((silver hair))", "to": "(silver hair:1.21)"},
+          {"from": "(((masterpiece)))", "to": "(masterpiece:1.33)"},
+          {"from": "[blurry]", "to": "(blurry:0.9)"},
+          {"from": "[[bad hands]]", "to": "(bad hands:0.81)"}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "SD 专用写法保留不改并记入 notes",
+    "input": "1girl, [red|blue], [cat:dog:0.5], solo",
+    "expected_text": "1girl, [red|blue], [cat:dog:0.5], solo",
+    "expected_notes": [
+      {"type": "sd_unsupported", "items": ["[red|blue]", "[cat:dog:0.5]"]}
+    ]
+  },
+  {
+    "name": "转义括号与片段中间括号绝对不动",
+    "input": "amiya \\(arknights\\), amiya (arknights), \\(arknights\\), (soft, dreamy. glow:1.15)",
+    "expected_text": "amiya \\(arknights\\), amiya (arknights), \\(arknights\\), (soft, dreamy. glow:1.15)",
+    "expected_notes": []
+  },
+  {
+    "name": "下划线与表情触发词一律原样不动",
+    "input": "long_hair, ^_^, ba_style_krea2",
+    "expected_text": "long_hair, ^_^, ba_style_krea2",
+    "expected_notes": []
+  },
+  {
+    "name": "含中文片段照常做标点空格清理",
+    "input": "红色围巾 ，， （银发： 1.3），白色连衣裙 。",
+    "expected_text": "红色围巾, (银发:1.3), 白色连衣裙.",
+    "expected_notes": [
+      {"type": "punct", "n": 12}
+    ]
+  },
+  {
+    "name": "综合混合脏提示词",
+    "input": ", 1girl，((long_hair))，<lora:foo:0.7>，BREAK，(smile: 1.1)，[a|b]，smiles.She waves。",
+    "expected_text": "1girl, (long_hair:1.21), (smile:1.1), [a|b], smiles. She waves.",
+    "expected_notes": [
+      {"type": "punct", "n": 14},
+      {"type": "lora", "items": ["<lora:foo:0.7>"]},
+      {"type": "break", "n": 1},
+      {"type": "sd_weight", "items": [{"from": "((long_hair))", "to": "(long_hair:1.21)"}]},
+      {"type": "sd_unsupported", "items": ["[a|b]"]}
+    ]
+  },
+  {
+    "name": "逗号后非空白补空格且数字夹逗号不动",
+    "input": "solo,(long hair:1.2), 1,000, solo,1girl",
+    "expected_text": "solo, (long hair:1.2), 1,000, solo, 1girl",
+    "expected_notes": [
+      {"type": "punct", "n": 2}
+    ]
+  },
+  {
+    "name": "标点前有空格且后跟字母时保证后留空格",
+    "input": "red dress ..smiles, hello !world, 1girl ,solo",
+    "expected_text": "red dress. smiles, hello! world, 1girl, solo",
+    "expected_notes": [
+      {"type": "punct", "n": 4}
+    ]
+  },
+  {
+    "name": "防呆提示：括号内数字冒号数字疑似比例被当权重",
+    "input": "1girl, (horizontal 16:9), (4:5), (silver hair:1.2), horizontal 16:9, \\(16:9\\)",
+    "expected_text": "1girl, (horizontal 16:9), (4:5), (silver hair:1.2), horizontal 16:9, \\(16:9\\)",
+    "expected_notes": [
+      {"type": "fake_weight", "items": ["(horizontal 16:9)", "(4:5)"]}
+    ]
+  },
+  {
+    "name": "中文句末标点后紧跟字母汉字数字左括号补空格",
+    "input": "shadow。she kneels on the carpet. 这是中文。she smiles",
+    "expected_text": "shadow. she kneels on the carpet. 这是中文. she smiles",
+    "expected_notes": [
+      {"type": "punct", "n": 4}
+    ]
+  },
+  {
+    "name": "中文句末标点后为引号括号标点或空白时不补空格",
+    "input": "“你好。” (ok。) wait？！ end。。",
+    "expected_text": "\"你好.\" (ok.) wait?! end.",
+    "expected_notes": [
+      {"type": "punct", "n": 9}
+    ]
+  },
+  {
+    "name": "括号没闭合记录 unbalanced 且不改文字",
+    "input": "smile (happy, blue eyes, long hair, red dress",
+    "expected_text": "smile (happy, blue eyes, long hair, red dress",
+    "expected_notes": [
+      {"type": "unbalanced", "items": ["smile (happy"]}
+    ]
+  },
+  {
+    "name": "括号不配对多余右括号、去重与超20字符截断",
+    "input": "1girl, smile), ((unclosed, a very long description with (unclosed bracket",
+    "expected_text": "1girl, smile), ((unclosed, a very long description with (unclosed bracket",
+    "expected_notes": [
+      {"type": "unbalanced", "items": ["smile)", "((unclosed", "tion with (unclosed"]}
+    ]
+  },
+  {
+    "name": "括号配对正常与转义括号不报 unbalanced",
+    "input": "1girl, (soft, dreamy:1.2), smile \\(happy, solo",
+    "expected_text": "1girl, (soft, dreamy:1.2), smile \\(happy, solo",
+    "expected_notes": []
+  },
+  {
+    "name": "全角字母数字与全角空格转半角",
+    "input": "Ｍasterpiece，１ｇｉｒｌ　ｂｌｕｅ",
+    "expected_text": "Masterpiece, 1girl blue",
+    "expected_notes": [
+      {"type": "punct", "n": 13}
+    ]
+  },
+  {
+    "name": "普通英文数字与中文不受全角转换影响",
+    "input": "Masterpiece, 1girl, 红色围巾",
+    "expected_text": "Masterpiece, 1girl, 红色围巾",
+    "expected_notes": []
+  },
+  {
+    "name": "全 taglike 分号片段改为逗号空格",
+    "input": "blue eyes;red dress; white socks",
+    "expected_text": "blue eyes, red dress, white socks",
+    "expected_notes": [
+      {"type": "punct", "n": 3}
+    ]
+  },
+  {
+    "name": "带权重小数点的全 taglike 分号片段改为逗号空格",
+    "input": "(blue eyes:1.2); red dress; v2.5 style",
+    "expected_text": "(blue eyes:1.2), red dress, v2.5 style",
+    "expected_notes": [
+      {"type": "punct", "n": 2}
+    ]
+  },
+  {
+    "name": "句子中的分号不改为逗号",
+    "input": "She walks quietly; however she smiles softly.",
+    "expected_text": "She walks quietly; however she smiles softly.",
+    "expected_notes": []
+  },
+  {
+    "name": "含句末标点片段及括号内分号不改为逗号",
+    "input": "1girl, tag (a; b), solo; blue eyes.",
+    "expected_text": "1girl, tag (a; b), solo; blue eyes.",
+    "expected_notes": []
+  }
+]

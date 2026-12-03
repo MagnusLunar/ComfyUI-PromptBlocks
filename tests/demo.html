@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PromptBlocks 独立交互演示</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #101116;
+      color: #e4e5ec;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      height: 100vh;
+    }
+    .demo-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: #1a1c24;
+      border: 1px solid #2e3140;
+      border-radius: 6px;
+      font-size: 12.5px;
+    }
+    .demo-bar h1 {
+      margin: 0 8px 0 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: #93c5fd;
+    }
+    .demo-btn {
+      padding: 5px 10px;
+      border-radius: 4px;
+      border: 1px solid #404558;
+      background: #272b38;
+      color: #e4e5ec;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .demo-btn:hover { background: #33384a; }
+    .demo-chk {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-left: 6px;
+    }
+    .demo-main {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      gap: 12px;
+    }
+    .demo-node-frame {
+      width: 900px;
+      max-width: 100%;
+      height: 100%;
+      border: 1px solid #3c4052;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: #1c1d22;
+      transform-origin: top left;
+    }
+    .demo-node-title {
+      padding: 6px 12px;
+      background: #252834;
+      border-bottom: 1px solid #333642;
+      font-size: 12.5px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      color: #cbd5e1;
+    }
+    .demo-editor-host {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    .demo-debug {
+      flex: 1 1 280px;
+      min-width: 240px;
+      background: #161820;
+      border: 1px solid #2c2f3c;
+      border-radius: 6px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+      overflow: auto;
+    }
+    .demo-debug pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #101218;
+      padding: 8px;
+      border-radius: 4px;
+      border: 1px solid #262936;
+      color: #a5b4fc;
+      font-size: 11.5px;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-bar">
+    <h1>PromptBlocks 演示</h1>
+    <button type="button" class="demo-btn" id="btnNewDraft">模拟新草稿</button>
+    <button type="button" class="demo-btn" id="btnDirtyDraft">模拟脏草稿（自动整理）</button>
+    <button type="button" class="demo-btn" id="btnEmptyDraft">模拟空草稿</button>
+    <button type="button" class="demo-btn" id="btnSimRun">模拟出图（应用 translated / annot）</button>
+    <button type="button" class="demo-btn" id="btnSimUnbalanced">模拟括号没闭合提示</button>
+    <label class="demo-chk"><input type="checkbox" id="chkHasAnnotate" checked /> 模拟补中文节点</label>
+    <label class="demo-chk"><input type="checkbox" id="chkNoClip" /> 模拟未接 CLIP</label>
+    <label class="demo-chk"><input type="checkbox" id="chkFailTrans" /> 模拟翻译失败</label>
+    <label class="demo-chk">
+      缩放测试:
+      <select id="selZoom" style="background:#242734;color:#e4e5ec;border:1px solid #404558;border-radius:3px;padding:2px 4px;">
+        <option value="1">100%</option>
+        <option value="0.8">80%</option>
+        <option value="0.65">65%</option>
+        <option value="1.15">115%</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="demo-main">
+    <div class="demo-node-frame" id="nodeFrame">
+      <div class="demo-node-title">
+        <span>提示词积木（模拟节点 900px）</span>
+        <span id="stateTag" style="font-weight:400;color:#94a3b8;">state = "" (透传)</span>
+      </div>
+      <div class="demo-editor-host" id="editorRoot"></div>
+    </div>
+
+    <div class="demo-debug">
+      <strong>实时状态观察</strong>
+      <div id="debugMeta" style="color:#9ca3af;"></div>
+      <div><strong>最终输出 (out)：</strong></div>
+      <pre id="debugOut"></pre>
+      <div><strong>节点 state 控件值：</strong></div>
+      <pre id="debugState"></pre>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createEditor } from "../web/ui.js";
+
+    // 内置小词库（模拟 data/tags.tsv，故意留少量词不放进去以测试模型翻译）
+    const MINI_DICT = [
+      ["1girl", "1个女孩"],
+      ["solo", "单人"],
+      ["masterpiece", "杰作"],
+      ["best quality", "最佳质量"],
+      ["highres", "高分辨率"],
+      ["ultra detailed", "超精细"],
+      ["long hair", "长发"],
+      ["silver hair", "银发"],
+      ["blue eyes", "蓝眼"],
+      ["red eyes", "红眼"],
+      ["looking at viewer", "看着观众"],
+      ["blush", "脸红"],
+      ["gentle smile", "温柔微笑"],
+      ["smile", "微笑"],
+      ["parted lips", "微张的嘴唇"],
+      ["bangs", "刘海"],
+      ["hair ornament", "发饰"],
+      ["hair ribbon", "发带"],
+      ["amiya (arknights)", "阿米娅（明日方舟）"],
+      ["white dress", "白色连衣裙"],
+      ["red dress", "红色连衣裙"],
+      ["lace trim", "蕾丝花边"],
+      ["ribbon", "丝带"],
+      ["frills", "荷叶边"],
+      ["long sleeves", "长袖"],
+      ["puff sleeves", "泡泡袖"],
+      ["thighhighs", "过膝袜"],
+      ["white thighhighs", "白丝过膝袜"],
+      ["black thighhighs", "黑丝过膝袜"],
+      ["mary janes", "玛丽珍鞋"],
+      ["standing", "站姿"],
+      ["cowboy shot", "七分身镜头"],
+      ["upper body", "上半身"],
+      ["full body", "全身"],
+      ["depth of field", "景深"],
+      ["bokeh", "焦外虚化"],
+      ["cinematic lighting", "电影感布光"],
+      ["rim lighting", "轮廓光"],
+      ["soft light", "柔光"],
+      ["sunlight", "阳光"],
+      ["floating petals", "飘落花瓣"],
+      ["wind", "微风"],
+      ["outdoors", "户外"],
+      ["garden", "花园"],
+      ["sunset", "日落"],
+      ["sky", "天空"],
+      ["clouds", "云朵"],
+      ["horizontal 16:9", "横屏 16:9"],
+      ["3d", "3D风格"],
+      ["realistic", "写实"],
+      ["anime coloring", "二次元上色"],
+      ["delicate fabric", "精致布料"],
+      ["cat ears", "猫耳"],
+      ["cyberpunk", "赛博朋克"],
+      ["rain", "雨"],
+      ["umbrella", "雨伞"],
+      ["night", "夜晚"],
+      ["neon lights", "霓虹灯"]
+    ];
+
+    const dictMap = new Map(MINI_DICT.map(([en, zh]) => [en.toLowerCase(), zh]));
+
+    const FAKE_EN2ZH = {
+      "volumetric mist": "体积雾气",
+      "iridescent silk": "虹彩丝绸",
+      "porcelain skin": "陶瓷质感皮肤",
+      "She stands quietly beside a stone balustrade in the sunlit courtyard, holding a (white lace umbrella:1.2) while warm petals drift past her shoulder.":
+        "她静静站在阳光洒满的庭院石栏旁，手撑白色蕾丝伞，温暖的花瓣从她肩头飘过。",
+      "Soft golden hour light catches the edges of her silver hair and casts delicate shadows across the pleated white dress.":
+        "柔和的黄金时段光线勾勒出她银发的边缘，并在百褶白裙上投下细腻的阴影。",
+      "In the background, blurred stone arches and ivy-covered columns fade into a hazy warm sunset sky.":
+        "背景中虚化的石拱门与爬满常春藤的立柱融入朦胧温暖的日落天空。",
+      "The camera captures a natural medium shot with shallow depth of field, emphasizing crisp fabric folds and gentle eye reflections.":
+        "镜头以浅景深拍摄自然中景，突出清晰的布料褶皱与柔和的眼神光。",
+      "Under glowing neon signs along a rain-slicked alley, she glances back over her shoulder with a calm expression.":
+        "在雨后湿滑小巷闪烁的霓虹灯下，她神情平静地回眸望来。",
+      "Cool cyan reflections shimmer across the wet asphalt while raindrops bead on her dark jacket.":
+        "冷青色的倒影在湿润沥青路面上闪烁，雨滴凝结在她的深色夹克上。"
+    };
+
+    const FAKE_ZH2EN = {
+      "黑丝": "black thighhighs",
+      "白丝": "white thighhighs",
+      "樱花树下": "under cherry blossom tree",
+      "霓虹灯": "neon lights",
+      "银发红眼": "silver hair, red eyes",
+      "(银发:1.3)": "(silver hair:1.3)",
+      "她站在雨夜的街头回眸微笑。": "She stands on a rainy night street, looking back with a gentle smile.",
+      "柔和的逆光照亮她的发丝。": "Soft rim lighting illuminates her delicate hair strands."
+    };
+
+    // 约 45 个标签 + 4 句（含少量不标准写法，打开即可看到工具条自动整理提示与悬停明细）
+    const INITIAL_DRAFT = [
+      "masterpiece，best quality, highres, ultra detailed, 1girl, solo, horizontal 16:9, <lora:demo_style:0.7>,",
+      "amiya \\(arknights\\), ((silver hair)), long hair, bangs, hair ornament, hair ribbon, (blue eyes: 1.1), looking at viewer,",
+      "blush, gentle smile, parted lips, porcelain skin, white dress, iridescent silk, lace trim, ribbon, frills,",
+      "long sleeves, puff sleeves, white thighhighs, mary janes, delicate fabric, standing, cowboy shot, depth of field,",
+      "bokeh, cinematic lighting, rim lighting, soft light, sunlight, volumetric mist, floating petals, wind, outdoors, garden, sunset, sky, clouds, 3d",
+      "",
+      "She stands quietly beside a stone balustrade in the sunlit courtyard, holding a (white lace umbrella:1.2) while warm petals drift past her shoulder.",
+      "Soft golden hour light catches the edges of her silver hair and casts delicate shadows across the pleated white dress.",
+      "In the background, blurred stone arches and ivy-covered columns fade into a hazy warm sunset sky.",
+      "The camera captures a natural medium shot with shallow depth of field, emphasizing crisp fabric folds and gentle eye reflections."
+    ].join("\n");
+
+    const DIRTY_BUG_DRAFT =
+      "1girl，solo，purple eyes，long_hair, black and red curved goat horns, thick eyelashes, porcelain skin, slim, tall, wearing a long wool coat, kneeling, (silver pendant: 1.5), (thin stream of clear water pouring into her cupped hands:1.4), bedroom, shadow, <lora:test:0.8>, BREAK, ((soft light)), [red|blue], (horizontal 16:9). the camera is at standing eye height a few steps in front of her, tilted down, (her whole body fits inside the frame:1.2), with wide dark wine-red carpet visible to her left and right, below her knees and behind her.";
+
+    const ALT_DRAFTS = [
+      "masterpiece, best quality, 1girl, solo, (red eyes:1.25), long hair, cyberpunk, rain, night, neon lights, umbrella, black thighhighs, cinematic lighting, depth of field. Under glowing neon signs along a rain-slicked alley, she glances back over her shoulder with a calm expression. Cool cyan reflections shimmer across the wet asphalt while raindrops bead on her dark jacket.",
+      INITIAL_DRAFT
+    ];
+    let altIdx = 0;
+
+    const chkHasAnnotate = document.getElementById("chkHasAnnotate");
+    const chkNoClip = document.getElementById("chkNoClip");
+    const chkFailTrans = document.getElementById("chkFailTrans");
+    const stateTag = document.getElementById("stateTag");
+    const debugMeta = document.getElementById("debugMeta");
+    const debugOut = document.getElementById("debugOut");
+    const debugState = document.getElementById("debugState");
+    const nodeFrame = document.getElementById("nodeFrame");
+
+    const userNames = new Map();
+    const userEn2ZhCache = new Map();
+    const userZh2EnCache = new Map();
+
+    function normEn(t) {
+      return String(t || "").replace(/_/g, " ").trim().toLowerCase().replace(/\s+/g, " ");
+    }
+
+    function lookupOneEnLocal(t) {
+      const norm = normEn(t);
+      if (!norm) return "";
+      if (userNames.has(norm)) return userNames.get(norm);
+      const unesc = norm.replace(/\\([()])/g, "$1");
+      if (dictMap.has(norm)) return dictMap.get(norm);
+      if (dictMap.has(unesc)) return dictMap.get(unesc);
+      if (userEn2ZhCache.has(norm)) return userEn2ZhCache.get(norm);
+      return "";
+    }
+
+    function lookupOneZhLocal(t) {
+      const s = String(t || "").trim();
+      if (!s) return "";
+      if (userZh2EnCache.has(s)) return userZh2EnCache.get(s);
+      const low = s.toLowerCase();
+      for (const [en, zh] of MINI_DICT) {
+        if (zh.toLowerCase() === low) return en;
+      }
+      return "";
+    }
+
+    function delay(ms) {
+      return new Promise((r) => setTimeout(r, ms));
+    }
+
+    async function fakeLookup(texts) {
+      const translations = {};
+      for (const t of texts) {
+        const hit = lookupOneEnLocal(t);
+        if (hit) translations[t] = hit;
+      }
+      return { translations };
+    }
+
+    async function fakeLookupZh(texts) {
+      const translations = {};
+      for (const t of texts) {
+        const hit = lookupOneZhLocal(t);
+        if (hit) translations[t] = hit;
+      }
+      return { translations };
+    }
+
+    async function fakeRename(en, zh) {
+      const norm = normEn(en);
+      if (norm) {
+        const v = String(zh || "").trim();
+        if (v) userNames.set(norm, v);
+        else userNames.delete(norm);
+      }
+      return { ok: true, en, zh: lookupOneEnLocal(en) };
+    }
+
+    async function fakeSearch(q, limit = 12) {
+      const ql = q.trim().toLowerCase();
+      if (!ql) return { items: [] };
+      const exact = [], prefix = [], contains = [];
+      for (const [en, zh] of MINI_DICT) {
+        const zl = zh.toLowerCase();
+        if (zl === ql) exact.push({ en, zh });
+        else if (zl.startsWith(ql)) prefix.push({ en, zh });
+        else if (zl.includes(ql)) contains.push({ en, zh });
+      }
+      return { items: [...exact, ...prefix, ...contains].slice(0, limit) };
+    }
+
+    async function fakeTranslate(items, direction) {
+      if (chkNoClip.checked) {
+        return { translations: {}, missing: items, noClip: true };
+      }
+      await delay(500);
+      if (chkFailTrans.checked) {
+        throw new Error("模拟翻译接口异常");
+      }
+      const translations = {};
+      for (const it of items) {
+        if (direction === "en2zh") {
+          translations[it] = FAKE_EN2ZH[it] || `[模拟译文] ${it}`;
+        } else {
+          if (FAKE_ZH2EN[it]) {
+            translations[it] = FAKE_ZH2EN[it];
+          } else {
+            const m = /^\(([^():]+):(-?\d*\.?\d+)\)$/.exec(it.trim());
+            if (m) {
+              const hit = MINI_DICT.find(([, zh]) => zh === m[1].trim());
+              translations[it] = `(${hit ? hit[0] : "mock phrase"}:${m[2]})`;
+            } else {
+              const hit = MINI_DICT.find(([, zh]) => zh.includes(it.trim()));
+              translations[it] = hit
+                ? hit[0]
+                : /[。！？.!?]/.test(it)
+                  ? `A stylized scene depicting ${it.replace(/[。！？.!?]+$/g, "")} in vivid detail.`
+                  : "custom detail tag";
+            }
+          }
+        }
+      }
+      return { translations, missing: [] };
+    }
+
+    function updateDebug(st) {
+      const clean = st.clean !== false;
+      let stateStr = "";
+      if (st.dirty) {
+        const obj = { v: 1, dirty: true, draft: st.draft, blocks: st.blocks, out: st.out };
+        if (!clean) obj.opts = { clean: false };
+        stateStr = JSON.stringify(obj);
+      } else if (!clean) {
+        stateStr = JSON.stringify({ opts: { clean: false } });
+      }
+      stateTag.textContent = st.dirty
+        ? `state = JSON (${stateStr.length} 字符)`
+        : clean
+          ? 'state = "" (未改过，仅自动清洗)'
+          : 'state = {"opts":{"clean":false}} (未改过，关整理原样透传)';
+      debugMeta.textContent = `dirty=${st.dirty} | clean=${clean} | 块数=${st.blocks.length} | 草稿长度=${st.draft.length}`;
+      debugOut.textContent = st.out || "(空)";
+      debugState.textContent = stateStr ? stateStr.slice(0, 600) + (stateStr.length > 600 ? "..." : "") : '""';
+    }
+
+    const editor = createEditor(document.getElementById("editorRoot"), {
+      onChange: updateDebug,
+      lookup: fakeLookup,
+      lookupZh: fakeLookupZh,
+      rename: fakeRename,
+      search: fakeSearch,
+      translate: fakeTranslate,
+      hasAnnotateNode: () => chkHasAnnotate.checked,
+    });
+
+    editor.setDraft(INITIAL_DRAFT);
+
+    document.getElementById("btnNewDraft").addEventListener("click", () => {
+      editor.setDraft(ALT_DRAFTS[altIdx % ALT_DRAFTS.length]);
+      altIdx++;
+    });
+
+    document.getElementById("btnDirtyDraft").addEventListener("click", () => {
+      editor.setDraft(DIRTY_BUG_DRAFT, { force: true });
+    });
+
+    document.getElementById("btnEmptyDraft").addEventListener("click", () => {
+      editor.setDraft("");
+    });
+
+    document.getElementById("btnSimRun").addEventListener("click", async () => {
+      const st = editor.getState();
+      // 1. 模拟 PromptBlocks.run 翻译未停用中文块
+      const zhBlocks = st.blocks.filter((b) => !b.off && /[\u4e00-\u9fff]/.test(b.en));
+      if (zhBlocks.length > 0) {
+        const uniqueZh = [...new Set(zhBlocks.map((b) => b.en.trim()).filter(Boolean))];
+        const translatedMap = {};
+        const toModel = [];
+        for (const z of uniqueZh) {
+          const cached = lookupOneZhLocal(z);
+          if (cached) translatedMap[z] = cached;
+          else toModel.push(z);
+        }
+        if (toModel.length > 0 && !chkNoClip.checked) {
+          try {
+            const res = await fakeTranslate(toModel, "zh2en");
+            const tMap = res?.translations || {};
+            for (const [k, v] of Object.entries(tMap)) {
+              if (v) {
+                translatedMap[k] = v;
+                userZh2EnCache.set(k, v);
+              }
+            }
+          } catch {
+            // 模拟失败保留中文
+          }
+        }
+        editor.applyTranslated(translatedMap);
+      }
+
+      // 2. 若启用补中文节点，模拟 PromptBlocksAnnotate 补齐所有英文块中文译文
+      if (chkHasAnnotate.checked) {
+        const after = editor.getState();
+        const enList = [
+          ...new Set(
+            after.blocks
+              .map((b) => b.en.trim())
+              .filter((e) => e && !/[\u4e00-\u9fff]/.test(e))
+          ),
+        ];
+        const annotMap = {};
+        const missingEn = [];
+        for (const e of enList) {
+          const hit = lookupOneEnLocal(e);
+          if (hit) annotMap[e] = hit;
+          else missingEn.push(e);
+        }
+        if (missingEn.length > 0 && !chkNoClip.checked) {
+          try {
+            const res = await fakeTranslate(missingEn, "en2zh");
+            const tMap = res?.translations || {};
+            for (const [k, v] of Object.entries(tMap)) {
+              if (v) {
+                annotMap[k] = v;
+                userEn2ZhCache.set(normEn(k), v);
+              }
+            }
+          } catch {
+            // 模拟失败不影响出图
+          }
+        }
+        editor.applyAnnotations(annotMap);
+        editor.setNotice("模拟出图完成（已应用 translated / annot）", "info", 3000);
+      } else {
+        editor.setNotice("模拟出图完成（已应用 translated）", "info", 3000);
+      }
+    });
+
+    document.getElementById("btnSimUnbalanced").addEventListener("click", () => {
+      editor.renderCleanupInfo([{ type: "unbalanced", items: ["smile (happy"] }], 0);
+      editor.setNotice("已模拟括号没闭合提示（可把鼠标移到工具条下方黄字查看详情）", "info", 3500);
+    });
+
+    document.getElementById("selZoom").addEventListener("change", (e) => {
+      const s = parseFloat(e.target.value) || 1;
+      nodeFrame.style.transform = s === 1 ? "" : `scale(${s})`;
+    });
+  </script>
+</body>
+</html>

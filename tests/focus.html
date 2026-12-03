@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#222">
+<div id="h" style="width:700px;height:420px;display:flex;flex-direction:column"></div><div id="log" style="color:#fff">-</div>
+<script type="module">
+
+const M = await import("/web/ui.js?n=" + Date.now());
+window.leak = "";
+const h = document.getElementById("h");
+for (const t of ["keydown", "keyup", "keypress"]) h.addEventListener(t, (e) => e.stopPropagation());
+window.addEventListener("keydown", (e) => {
+  const r = e.composedPath()[0];
+  if (r.tagName === "INPUT" || r.tagName === "TEXTAREA") return;
+  window.leak += e.key;
+  document.getElementById("log").textContent = "漏到快捷键: " + window.leak;
+});
+window.E = M.createEditor(h, { onChange() {} });
+E.loadState({ dirty: true, draft: "", blocks: [{ kind: "tag", en: "aaa aaa" }, { kind: "tag", en: "bbb bbb" }, { kind: "tag", en: "ccc ccc" }], out: "aaa aaa, bbb bbb, ccc ccc" });
+window.st = () => "leak=[" + leak + "] active=" + document.activeElement.className + " | " + E.getState().blocks.map((b) => b.en).join(",");
+</script>

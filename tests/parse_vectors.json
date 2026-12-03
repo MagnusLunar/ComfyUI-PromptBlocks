@@ -1,0 +1,479 @@
+[
+  {
+    "name": "空串",
+    "input": "",
+    "expected": []
+  },
+  {
+    "name": "纯空白与空行",
+    "input": "   \n\n\t  \r\n  ",
+    "expected": []
+  },
+  {
+    "name": "纯标签列表",
+    "input": "1girl, solo, long hair, blue eyes",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1}
+    ]
+  },
+  {
+    "name": "标签加句内逗号长句",
+    "input": "1girl, solo, blue eyes, a young woman wearing a flowing white dress, standing quietly by the window.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1},
+      {"kind": "sentence", "en": "a young woman wearing a flowing white dress, standing quietly by the window.", "w": 1}
+    ]
+  },
+  {
+    "name": "标签末尾带句号且段数>=3全当标签",
+    "input": "1girl, solo, cinematic lighting, depth of field.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "cinematic lighting", "w": 1},
+      {"kind": "tag", "en": "depth of field", "w": 1}
+    ]
+  },
+  {
+    "name": "标签末尾带句号后接大写句子",
+    "input": "1girl, solo, depth of field. Under glowing neon signs along a quiet alley, she smiles softly.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "depth of field", "w": 1},
+      {"kind": "sentence", "en": "Under glowing neon signs along a quiet alley, she smiles softly.", "w": 1}
+    ]
+  },
+  {
+    "name": "两段带句号末尾成句",
+    "input": "1girl, she smiles softly.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "sentence", "en": "she smiles softly.", "w": 1}
+    ]
+  },
+  {
+    "name": "单段短句",
+    "input": "She smiles.",
+    "expected": [
+      {"kind": "sentence", "en": "She smiles.", "w": 1}
+    ]
+  },
+  {
+    "name": "无句末标点长短混合",
+    "input": "1girl, a girl standing quietly under warm afternoon sunlight, blue eyes",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "sentence", "en": "a girl standing quietly under warm afternoon sunlight", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1}
+    ]
+  },
+  {
+    "name": "句末 ., 边界清理",
+    "input": "She smiles softly., standing near the garden gate., bokeh",
+    "expected": [
+      {"kind": "sentence", "en": "She smiles softly.", "w": 1},
+      {"kind": "sentence", "en": "standing near the garden gate.", "w": 1},
+      {"kind": "tag", "en": "bokeh", "w": 1}
+    ]
+  },
+  {
+    "name": "转义括号保留",
+    "input": "amiya \\(arknights\\), star \\(symbol\\), 1girl",
+    "expected": [
+      {"kind": "tag", "en": "amiya \\(arknights\\)", "w": 1},
+      {"kind": "tag", "en": "star \\(symbol\\)", "w": 1},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "整段权重剥离含正负与尾零",
+    "input": "(silver hair:1.40), (blurry:-0.5), (soft light:0.85), 1girl",
+    "expected": [
+      {"kind": "tag", "en": "silver hair", "w": 1.4},
+      {"kind": "tag", "en": "blurry", "w": -0.5},
+      {"kind": "tag", "en": "soft light", "w": 0.85},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "句中权重保留原字符串",
+    "input": "1girl, She holds a (red umbrella:1.25) in the quiet rain.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "sentence", "en": "She holds a (red umbrella:1.25) in the quiet rain.", "w": 1}
+    ]
+  },
+  {
+    "name": "整句加权剥离",
+    "input": "(A quiet snow-covered courtyard at dawn.:1.2), sharp focus",
+    "expected": [
+      {"kind": "sentence", "en": "A quiet snow-covered courtyard at dawn.", "w": 1.2},
+      {"kind": "tag", "en": "sharp focus", "w": 1}
+    ]
+  },
+  {
+    "name": "画幅比例冒号 16:9",
+    "input": "horizontal 16:9, aspect 4:5, 1girl, cinematic lighting",
+    "expected": [
+      {"kind": "tag", "en": "horizontal 16:9", "w": 1},
+      {"kind": "tag", "en": "aspect 4:5", "w": 1},
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "cinematic lighting", "w": 1}
+    ]
+  },
+  {
+    "name": "中文逗号分隔",
+    "input": "1girl，solo，long hair，She walks along the sunlit path in warm morning light.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1},
+      {"kind": "sentence", "en": "She walks along the sunlit path in warm morning light.", "w": 1}
+    ]
+  },
+  {
+    "name": "空行分段与段内单换行当空格",
+    "input": "1girl, solo,\nlong hair\n\nA tall girl stands in the rain.\n\nWarm light glows behind her.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1},
+      {"kind": "sentence", "en": "A tall girl stands in the rain.", "w": 1},
+      {"kind": "sentence", "en": "Warm light glows behind her.", "w": 1}
+    ]
+  },
+  {
+    "name": "段落开头引导词 In the background 整体成句",
+    "input": "In the background, blurred stone arches fade into a sunset sky.",
+    "expected": [
+      {"kind": "sentence", "en": "In the background, blurred stone arches fade into a sunset sky.", "w": 1}
+    ]
+  },
+  {
+    "name": "同段落连续句首大写整体成句",
+    "input": "Soft light falls on her dress. In the background, stone arches fade.",
+    "expected": [
+      {"kind": "sentence", "en": "Soft light falls on her dress.", "w": 1},
+      {"kind": "sentence", "en": "In the background, stone arches fade.", "w": 1}
+    ]
+  },
+  {
+    "name": "词边界保护 Anime / Theme 不误命中引导词",
+    "input": "Anime style, Theme park, she smiles.",
+    "expected": [
+      {"kind": "tag", "en": "Anime style", "w": 1},
+      {"kind": "tag", "en": "Theme park", "w": 1},
+      {"kind": "tag", "en": "she smiles", "w": 1}
+    ]
+  },
+  {
+    "name": "小数点不误切",
+    "input": "v2.5 style, lens 1.4 bokeh, f/1.8",
+    "expected": [
+      {"kind": "tag", "en": "v2.5 style", "w": 1},
+      {"kind": "tag", "en": "lens 1.4 bokeh", "w": 1},
+      {"kind": "tag", "en": "f/1.8", "w": 1}
+    ]
+  },
+  {
+    "name": "省略号与感叹号连续句",
+    "input": "1girl, What a (vivid sunset:1.3)! She whispers softly... The wind blows gently.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "sentence", "en": "What a (vivid sunset:1.3)!", "w": 1},
+      {"kind": "sentence", "en": "She whispers softly...", "w": 1},
+      {"kind": "sentence", "en": "The wind blows gently.", "w": 1}
+    ]
+  },
+  {
+    "name": "括号内含逗号和句点不误切",
+    "input": "1girl, (soft, dreamy. glow:1.15), depth of field",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "soft, dreamy. glow", "w": 1.15},
+      {"kind": "tag", "en": "depth of field", "w": 1}
+    ]
+  },
+  {
+    "name": "中文词与中文加权",
+    "input": "红色围巾，(银发:1.3)，白色连衣裙",
+    "expected": [
+      {"kind": "tag", "en": "红色围巾", "w": 1},
+      {"kind": "tag", "en": "银发", "w": 1.3},
+      {"kind": "tag", "en": "白色连衣裙", "w": 1}
+    ]
+  },
+  {
+    "name": "拼接段：6词标签不吞后续标签且中段长句单独成句",
+    "input": "1girl, solo, purple eyes, black and red curved goat horns, thick eyelashes, porcelain skin, slim, tall, wearing a long wool coat, kneeling, (silver pendant:1.5), (thin stream of clear water pouring into her cupped hands:1.4), bedroom, shadow. the camera is at standing eye height a few steps in front of her, tilted down, (her whole body fits inside the frame:1.2), with wide dark wine-red carpet visible to her left and right, below her knees and behind her.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "purple eyes", "w": 1},
+      {"kind": "tag", "en": "black and red curved goat horns", "w": 1},
+      {"kind": "tag", "en": "thick eyelashes", "w": 1},
+      {"kind": "tag", "en": "porcelain skin", "w": 1},
+      {"kind": "tag", "en": "slim", "w": 1},
+      {"kind": "tag", "en": "tall", "w": 1},
+      {"kind": "tag", "en": "wearing a long wool coat", "w": 1},
+      {"kind": "tag", "en": "kneeling", "w": 1},
+      {"kind": "tag", "en": "silver pendant", "w": 1.5},
+      {"kind": "sentence", "en": "thin stream of clear water pouring into her cupped hands", "w": 1.4},
+      {"kind": "tag", "en": "bedroom", "w": 1},
+      {"kind": "tag", "en": "shadow", "w": 1},
+      {"kind": "sentence", "en": "the camera is at standing eye height a few steps in front of her, tilted down, (her whole body fits inside the frame:1.2), with wide dark wine-red carpet visible to her left and right, below her knees and behind her.", "w": 1}
+    ]
+  },
+  {
+    "name": "句子开头整段不拆：A girl stands in the rain",
+    "input": "A girl stands in the rain, long hair, blue eyes, wet clothes, looking at viewer, she holds a red umbrella.",
+    "expected": [
+      {"kind": "sentence", "en": "A girl stands in the rain, long hair, blue eyes, wet clothes, looking at viewer, she holds a red umbrella.", "w": 1}
+    ]
+  },
+  {
+    "name": "句子开头列举整段不拆：She wears a red dress",
+    "input": "She wears a red dress, white gloves, black boots, a silver necklace, and a wide hat.",
+    "expected": [
+      {"kind": "sentence", "en": "She wears a red dress, white gloves, black boots, a silver necklace, and a wide hat.", "w": 1}
+    ]
+  },
+  {
+    "name": "短从句开头整段成句：her mouth is wide open",
+    "input": "her mouth is wide open, her tongue rests over her lower lip.",
+    "expected": [
+      {"kind": "sentence", "en": "her mouth is wide open, her tongue rests over her lower lip.", "w": 1}
+    ]
+  },
+  {
+    "name": "两标签加句号后接小写句：1girl, solo. the camera...",
+    "input": "1girl, solo. the camera is at eye height in front of her.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "sentence", "en": "the camera is at eye height in front of her.", "w": 1}
+    ]
+  },
+  {
+    "name": "全角标点与权重冒号空格清洗",
+    "input": "1girl，solo，（long hair： 1.2），（blue eyes： 0.85），She smiles softly。",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1.2},
+      {"kind": "tag", "en": "blue eyes", "w": 0.85},
+      {"kind": "sentence", "en": "She smiles softly.", "w": 1}
+    ]
+  },
+  {
+    "name": "权重括号内冒号后空格清理",
+    "input": "(x: 1.2), (silver hair:  1.4), 1girl",
+    "expected": [
+      {"kind": "tag", "en": "x", "w": 1.2},
+      {"kind": "tag", "en": "silver hair", "w": 1.4},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "删除 LoRA 语法与独立大写 BREAK",
+    "input": "1girl, <lora:a:0.8>, BREAK, solo, <lyco:b:0.6>, <hypernet:c:0.5>, blue eyes",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1}
+    ]
+  },
+  {
+    "name": "SD 权重换算 ((x)) (x) [x] [[x]]",
+    "input": "((x)), (silver hair), [blurry], [[bad hands]], 1girl",
+    "expected": [
+      {"kind": "tag", "en": "x", "w": 1.21},
+      {"kind": "tag", "en": "silver hair", "w": 1.1},
+      {"kind": "tag", "en": "blurry", "w": 0.9},
+      {"kind": "tag", "en": "bad hands", "w": 0.81},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "SD 专用写法 [a|b] 与 [cat:dog:0.5] 保留不改",
+    "input": "1girl, [a|b], [cat:dog:0.5], solo",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "[a|b]", "w": 1},
+      {"kind": "tag", "en": "[cat:dog:0.5]", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1}
+    ]
+  },
+  {
+    "name": "转义括号与片段中间括号不动",
+    "input": "amiya \\(arknights\\), amiya (arknights), \\(arknights\\), 1girl",
+    "expected": [
+      {"kind": "tag", "en": "amiya \\(arknights\\)", "w": 1},
+      {"kind": "tag", "en": "amiya (arknights)", "w": 1},
+      {"kind": "tag", "en": "\\(arknights\\)", "w": 1},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "下划线与表情触发词一律原样不动",
+    "input": "long_hair, ^_^, ba_style_krea2",
+    "expected": [
+      {"kind": "tag", "en": "long_hair", "w": 1},
+      {"kind": "tag", "en": "^_^", "w": 1},
+      {"kind": "tag", "en": "ba_style_krea2", "w": 1}
+    ]
+  },
+  {
+    "name": "缺空格补全 smiles.She 与数字 1.5 / 16:9 / 2.5D 保护",
+    "input": "1girl,solo,smiles.She holds a lantern. 1.5, 16:9, 2.5D",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "smiles", "w": 1},
+      {"kind": "sentence", "en": "She holds a lantern.", "w": 1},
+      {"kind": "tag", "en": "1.5", "w": 1},
+      {"kind": "tag", "en": "16:9", "w": 1},
+      {"kind": "tag", "en": "2.5D", "w": 1}
+    ]
+  },
+  {
+    "name": "带权重块括号外句号剥离",
+    "input": "1girl, (silver pendant:1.5). (thin stream of clear water pouring into her cupped hands:1.4). bedroom, shadow.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "silver pendant", "w": 1.5},
+      {"kind": "sentence", "en": "thin stream of clear water pouring into her cupped hands", "w": 1.4},
+      {"kind": "tag", "en": "bedroom", "w": 1},
+      {"kind": "tag", "en": "shadow", "w": 1}
+    ]
+  },
+  {
+    "name": "逗号后非空白补空格与千分位数字不动",
+    "input": "solo,(long hair:1.2), 1girl",
+    "expected": [
+      {"kind": "tag", "en": "solo", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1.2},
+      {"kind": "tag", "en": "1girl", "w": 1}
+    ]
+  },
+  {
+    "name": "标点前有空格后跟字母：red dress ..smiles 正确断成两块",
+    "input": "red dress ..smiles, blue eyes",
+    "expected": [
+      {"kind": "tag", "en": "red dress", "w": 1},
+      {"kind": "tag", "en": "smiles", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1}
+    ]
+  },
+  {
+    "name": "常见英文缩写不断句：e.g. Mr. Smith 等",
+    "input": "e.g. Mr. Smith, Dr. Lee vs. Mrs. Brown, Ms. Lin, St. Paul",
+    "expected": [
+      {"kind": "tag", "en": "e.g. Mr. Smith", "w": 1},
+      {"kind": "tag", "en": "Dr. Lee vs. Mrs. Brown", "w": 1},
+      {"kind": "tag", "en": "Ms. Lin", "w": 1},
+      {"kind": "tag", "en": "St. Paul", "w": 1}
+    ]
+  },
+  {
+    "name": "句内含 e.g. / i.e. / etc. 不断句",
+    "input": "She carries snacks, e.g. apples, i.e. red ones, etc. inside her bag.",
+    "expected": [
+      {"kind": "sentence", "en": "She carries snacks, e.g. apples, i.e. red ones, etc. inside her bag.", "w": 1}
+    ]
+  },
+  {
+    "name": "括号比例防呆不改文字（仍按 KJ 语法解析为权重 9）",
+    "input": "1girl, (horizontal 16:9), solo",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "horizontal 16", "w": 9},
+      {"kind": "tag", "en": "solo", "w": 1}
+    ]
+  },
+  {
+    "name": "中文句号紧跟英文小写不再吞进句子",
+    "input": "shadow。she kneels on the carpet.",
+    "expected": [
+      {"kind": "tag", "en": "shadow", "w": 1},
+      {"kind": "sentence", "en": "she kneels on the carpet.", "w": 1}
+    ]
+  },
+  {
+    "name": "中文句号紧跟英文短标签切分",
+    "input": "这是中文。she smiles",
+    "expected": [
+      {"kind": "tag", "en": "这是中文", "w": 1},
+      {"kind": "tag", "en": "she smiles", "w": 1}
+    ]
+  },
+  {
+    "name": "中文连续标点？！不拆开",
+    "input": "1girl, What？！ She smiles softly.",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "sentence", "en": "What?!", "w": 1},
+      {"kind": "sentence", "en": "She smiles softly.", "w": 1}
+    ]
+  },
+  {
+    "name": "括号没闭合仍按逗号切分为标签",
+    "input": "smile (happy, blue eyes, long hair, red dress",
+    "expected": [
+      {"kind": "tag", "en": "smile (happy", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1},
+      {"kind": "tag", "en": "long hair", "w": 1},
+      {"kind": "tag", "en": "red dress", "w": 1}
+    ]
+  },
+  {
+    "name": "括号配对正常与转义括号保持原有切分行为",
+    "input": "1girl, (soft, dreamy:1.2), smile \\(happy, solo",
+    "expected": [
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "soft, dreamy", "w": 1.2},
+      {"kind": "tag", "en": "smile \\(happy", "w": 1},
+      {"kind": "tag", "en": "solo", "w": 1}
+    ]
+  },
+  {
+    "name": "全角字母数字与全角空格转半角后解析",
+    "input": "Ｍasterpiece，１ｇｉｒｌ，ｂｌｕｅ　ｅｙｅｓ",
+    "expected": [
+      {"kind": "tag", "en": "Masterpiece", "w": 1},
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "blue eyes", "w": 1}
+    ]
+  },
+  {
+    "name": "普通英文数字与中文标签解析不受影响",
+    "input": "Masterpiece, 1girl, 红色围巾",
+    "expected": [
+      {"kind": "tag", "en": "Masterpiece", "w": 1},
+      {"kind": "tag", "en": "1girl", "w": 1},
+      {"kind": "tag", "en": "红色围巾", "w": 1}
+    ]
+  },
+  {
+    "name": "分号分隔的纯标签切分为独立标签",
+    "input": "blue eyes;red dress; white socks",
+    "expected": [
+      {"kind": "tag", "en": "blue eyes", "w": 1},
+      {"kind": "tag", "en": "red dress", "w": 1},
+      {"kind": "tag", "en": "white socks", "w": 1}
+    ]
+  },
+  {
+    "name": "句子中的分号不拆分为标签",
+    "input": "She walks quietly; however she smiles softly.",
+    "expected": [
+      {"kind": "sentence", "en": "She walks quietly; however she smiles softly.", "w": 1}
+    ]
+  }
+]
